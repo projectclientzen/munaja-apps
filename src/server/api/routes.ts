@@ -60,6 +60,7 @@ import { one, UUID_RE, type Queryable } from "@/server/db";
 import { deleteAccount, exportData, selfDeleteEnabled } from "./account";
 import { getDashboard, getPrayerTime, getReport, getWakePlan } from "./compose";
 import { jsonResponse, readBody } from "./http";
+import { fillRegionNow } from "./prayer-fill";
 import { getSurah, listSurahs } from "./quran";
 import { route, type RouteContext } from "./route";
 
@@ -253,7 +254,7 @@ export const h = {
       const body = await readBody(c.req, locationUpdateSchema);
       if (body.mode === "region" && !UUID_RE.test(body.region_id))
         throw new ApiError("NOT_FOUND", "Wilayah tidak ditemukan.");
-      return c.d.db.asUser(c.user.userId, async (q) => {
+      const saved = await c.d.db.asUser(c.user.userId, async (q) => {
         await q.query("select public.set_location($1, $2::uuid, $3, $4, $5)", [
           body.mode,
           body.mode === "region" ? body.region_id : null,
@@ -263,6 +264,10 @@ export const h = {
         ]);
         return getPrayerTime(q, c.d.now());
       });
+      if (body.mode !== "region" || saved.available) return saved;
+      // First user of this city: nothing stored yet. Fetch it now (or queue it), then answer with what is stored.
+      await fillRegionNow(c.d, c.user.userId, body.region_id);
+      return c.d.db.asUser(c.user.userId, (q) => getPrayerTime(q, c.d.now()));
     },
   }),
 

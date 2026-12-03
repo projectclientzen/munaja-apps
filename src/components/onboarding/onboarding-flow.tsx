@@ -13,6 +13,9 @@ import { requestPersistentStorage } from "@/offline";
 
 type Step = "welcome" | "region" | "confirm";
 const STEPS: Step[] = ["welcome", "region", "confirm"];
+/** While the schedule of a new city is being prepared: ask again every 20 s, 4 times (the worker ticks every 15 s). */
+const AUTO_RETRY_MS = 20_000;
+const AUTO_RETRIES = 4;
 
 /** Regions shown at once in the manual list. The rest is reached by typing in the search box. */
 const LIST_LIMIT = 12;
@@ -111,6 +114,38 @@ export function OnboardingFlow() {
       setBusy(false);
     }
   }
+
+  /**
+   * The first user of a city waits while the server fetches its schedule (or queues it). Ask again, without leaving this
+   * step: by hand with "Coba lagi", and on its own a few times while the screen stays open.
+   */
+  const [checking, setChecking] = React.useState(false);
+  const autoTries = React.useRef(0);
+  const retryPrayer = React.useCallback(async () => {
+    if (!layer || !regionId) return;
+    setChecking(true);
+    setError(null);
+    try {
+      setPrayer(await layer.profile.setLocation({ mode: "region", region_id: regionId }));
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setChecking(false);
+    }
+  }, [layer, regionId]);
+  const waiting = step === "confirm" && prayer !== null && !prayer.available;
+  React.useEffect(() => {
+    if (!waiting) {
+      autoTries.current = 0;
+      return;
+    }
+    if (checking || autoTries.current >= AUTO_RETRIES) return;
+    const t = setTimeout(() => {
+      autoTries.current += 1;
+      void retryPrayer();
+    }, AUTO_RETRY_MS);
+    return () => clearTimeout(t);
+  }, [waiting, checking, retryPrayer]);
 
   async function finish() {
     if (!layer) return;
@@ -265,9 +300,14 @@ export function OnboardingFlow() {
               </p>
             </div>
           ) : (
-            <p role="alert" className="rounded-[var(--radius-control)] bg-warning-soft p-3">
-              Jadwal Subuh belum tersedia untuk pilihan ini. Coba atur jadwal manual.
-            </p>
+            <div role="alert" className="flex flex-col gap-3 rounded-[var(--radius-control)] bg-warning-soft p-3">
+              <p data-testid="prayer-pending">
+                Jadwal Subuh untuk kota ini sedang kami siapkan. Tunggu sebentar, halaman ini akan mencoba lagi.
+              </p>
+              <Button variant="secondary" onClick={() => void retryPrayer()} loading={checking}>
+                Coba lagi
+              </Button>
+            </div>
           )}
           {error ? (
             <p role="alert" className="rounded-[var(--radius-control)] bg-error-soft p-3 text-error">

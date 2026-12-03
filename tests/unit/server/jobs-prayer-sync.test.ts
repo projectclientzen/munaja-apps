@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { PgliteDb } from "@/server/db/pglite";
 import { silentLogger } from "@/server/jobs/log";
-import { monthsNeeded, providerRegionId, syncPrayerTimes, type RegionRow } from "@/server/jobs/prayer-sync";
+import { monthsNeeded, providerRegionId, syncOneRegion, syncPrayerTimes, type RegionRow } from "@/server/jobs/prayer-sync";
+import { fillRegionNow, FILL_PER_USER_PER_10_MIN } from "@/server/api/prayer-fill";
+import type { Services } from "@/server/jobs/services";
 import { JobError } from "@/server/jobs/types";
 import { makeEquranRegionId } from "@/server/prayer/regions";
 import { PrayerError, type PrayerDay, type PrayerTimeProvider } from "@/server/prayer/types";
@@ -197,12 +199,93 @@ describe("prayer_sync job", () => {
     expect(p.calls).toHaveLength(0);
   });
 
-  it("ignores users who are not onboarded or have no active access", async () => {
+  it("includes a user who chose a region but has not finished onboarding (first user of a city)", async () => {
+    // Onboarding needs this region's Fajr time to finish. Waiting for onboarding_completed was a deadlock.
+    const sby = await addRegion("Jawa Timur", "Kota Surabaya", "Asia/Jakarta");
+    const u = await addUser(db, { region: null });
+    await db.exec("update public.profiles set region_id = $2, onboarding_completed = false where user_id = $1", [u.id, sby]);
+    const p = new FakeProvider();
+    expect(await run(p)).toMatchObject({ regions: 1, fetched: 1 });
+  });
+
+  it("ignores users who have no active access", async () => {
     const jkt = await addRegion("DKI Jakarta", "Kota Jakarta", "Asia/Jakarta");
     const u = await addUser(db, { region: null, entitlement: "suspended" });
     await db.exec("update public.profiles set region_id = $2 where user_id = $1", [u.id, jkt]);
     const p = new FakeProvider();
     expect(await run(p)).toMatchObject({ regions: 0 });
     expect(p.calls).toHaveLength(0);
+  });
+});
+
+describe("prayer sync for one region (a user just chose it)", () => {
+  const deps = (provider: PrayerTimeProvider | null) => ({ provider, now: () => NOW, log: silentLogger });
+
+  it("fetches only that region, then serves it from the cache", async () => {
+    const mdn = await addRegion("Sumatera Utara", "Kota Medan", "Asia/Jakarta");
+    await addRegion("DKI Jakarta", "Kota Jakarta", "Asia/Jakarta");
+    const p = new FakeProvider();
+    expect(await syncOneRegion((fn) => db.asService(fn), deps(p), mdn)).toMatchObject({ regions: 1, fetched: 1, failures: [] });
+    expect(p.calls).toHaveLength(1);
+    expect(await syncOneRegion((fn) => db.asService(fn), deps(p), mdn)).toMatchObject({ fetched: 0, fresh: 1 });
+    expect(p.calls).toHaveLength(1);
+  });
+
+  it("reports a provider failure instead of throwing, and writes nothing", async () => {
+    const mdn = await addRegion("Sumatera Utara", "Kota Medan", "Asia/Jakarta");
+    const p = new FakeProvider();
+    p.failFor.add(makeEquranRegionId("Sumatera Utara", "Kota Medan"));
+    const r = await syncOneRegion((fn) => db.asService(fn), deps(p), mdn);
+    expect(r.failures).toHaveLength(1);
+    const rows = await db.exec("select count(*)::int as n from public.prayer_times where region_id = $1", [mdn]);
+    expect(rows[0]!.n).toBe(0);
+  });
+
+  it("skips DEMO and unknown regions without a provider call", async () => {
+    const demo = await db.exec("select id from public.regions where province_name = 'DEMO' limit 1");
+    const p = new FakeProvider();
+    if (demo[0]) expect(await syncOneRegion((fn) => db.asService(fn), deps(p), demo[0].id as string)).toMatchObject({ regions: 0 });
+    expect(await syncOneRegion((fn) => db.asService(fn), deps(p), "00000000-0000-4000-8000-000000000999")).toMatchObject({ regions: 0 });
+    expect(p.calls).toHaveLength(0);
+  });
+});
+
+describe("fillRegionNow (PUT /me/location for a city with no schedule yet)", () => {
+  const cfg = { pepper: "local-test-pepper-not-for-production-0123456789" } as never;
+  const fakeSvc = (provider: PrayerTimeProvider | null) => ({ prayerProvider: provider, log: silentLogger }) as unknown as Services;
+  const d = () => ({ db, now: () => NOW, cfg });
+  const queued = async (regionId: string) =>
+    (await db.exec("select count(*)::int as n from public.jobs where job_type = 'prayer_sync' and payload ->> 'region_id' = $1", [regionId]))[0]!.n;
+
+  it("fills the region on the spot", async () => {
+    const mdn = await addRegion("Sumatera Utara", "Kota Medan", "Asia/Jakarta");
+    const u = await addUser(db, { region: null });
+    expect(await fillRegionNow(d(), u.id, mdn, fakeSvc(new FakeProvider()))).toBe("filled");
+    expect(await queued(mdn)).toBe(0);
+  });
+
+  it("queues a one-region job when the provider fails, once however often it is asked", async () => {
+    const mdn = await addRegion("Sumatera Utara", "Kota Medan", "Asia/Jakarta");
+    const u = await addUser(db, { region: null });
+    const p = new FakeProvider();
+    p.failFor.add(makeEquranRegionId("Sumatera Utara", "Kota Medan"));
+    expect(await fillRegionNow(d(), u.id, mdn, fakeSvc(p))).toBe("queued");
+    expect(await fillRegionNow(d(), u.id, mdn, fakeSvc(p))).toBe("queued");
+    expect(await queued(mdn)).toBe(1);
+  });
+
+  it("stops calling the provider for a user who retries too often, and queues instead", async () => {
+    const mdn = await addRegion("Sumatera Utara", "Kota Medan", "Asia/Jakarta");
+    const u = await addUser(db, { region: null });
+    const p = new FakeProvider();
+    p.failFor.add(makeEquranRegionId("Sumatera Utara", "Kota Medan"));
+    for (let i = 0; i < FILL_PER_USER_PER_10_MIN + 3; i++) await fillRegionNow(d(), u.id, mdn, fakeSvc(p));
+    expect(p.calls.length).toBe(FILL_PER_USER_PER_10_MIN);
+  });
+
+  it("does nothing without a provider", async () => {
+    const mdn = await addRegion("Sumatera Utara", "Kota Medan", "Asia/Jakarta");
+    const u = await addUser(db, { region: null });
+    expect(await fillRegionNow(d(), u.id, mdn, fakeSvc(null))).toBe("skipped");
   });
 });

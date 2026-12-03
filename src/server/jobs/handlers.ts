@@ -4,7 +4,7 @@ import { scalevHandlers } from "@/server/scalev/handlers";
 import { dispatchDue, PushNotConfiguredError } from "@/server/notifications/dispatcher";
 import { scheduleAll, scheduleUser, type SchedulerDeps } from "@/server/notifications/scheduler";
 import { queue } from "./queue";
-import { syncPrayerTimes } from "./prayer-sync";
+import { syncOneRegion, syncPrayerTimes } from "./prayer-sync";
 import type { Services } from "./services";
 import { JOB_TYPES, JobError, type JobHandlers } from "./types";
 
@@ -58,13 +58,24 @@ export function buildHandlers(svc: Services): JobHandlers {
       }
     },
 
-    [JOB_TYPES.prayerSync]: async () => {
-      const r = await syncPrayerTimes((fn) => svc.db.asService(fn), {
+    // Without a payload: every region in use. With `region_id`: only that one (a user just chose it and the API could
+    // not fetch it on the spot).
+    [JOB_TYPES.prayerSync]: async (job) => {
+      const syncDeps = {
         provider: svc.prayerProvider,
         providerProblem: svc.prayerProviderProblem,
         now: svc.now,
         log: svc.log,
-      });
+      };
+      const regionId = job.payload.region_id;
+      if (regionId !== undefined) {
+        if (typeof regionId !== "string" || !UUID_RE.test(regionId)) throw new JobError("prayer_sync region_id must be a uuid", false);
+        if (!svc.prayerProvider) throw new JobError(svc.prayerProviderProblem ?? "No prayer-time provider is configured.", false);
+        const r = await syncOneRegion((fn) => svc.db.asService(fn), syncDeps, regionId);
+        if (r.failures.length > 0) throw new JobError(`prayer_sync region ${regionId}: ${r.failures[0]!.reason}`, true);
+        return { ...r, failures: 0 };
+      }
+      const r = await syncPrayerTimes((fn) => svc.db.asService(fn), syncDeps);
       return { ...r, failures: r.failures.length };
     },
 

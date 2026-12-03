@@ -238,3 +238,12 @@ Branch `claude/u1b-quran-reports-settings`, basis `main` @ `0e5cfd2`. Detail dan
 - Tambahan orchestrator: logout menghapus langganan push browser + baris server sebelum sesi berakhir (HP dipakai bergantian tidak menerima pengingat akun sebelumnya).
 - Gerbang: typecheck 0, lint 0, unit 1619 + 3 skip, db 370, e2e mock 366, live 40, admin 20, audit bersih.
 - Belum teruji: push nyata ke HP (butuh VAPID produksi di server).
+
+## Fix onboarding "Jadwal Subuh belum tersedia" (branch `claude/dreamy-mendel-a1cvcl`, 2026-12-03)
+- Laporan pembeli: langkah 3 onboarding macet, tombol "Mulai perjalanan" mati, pesan menyuruh "atur jadwal manual" yang tidak ada di onboarding.
+- Sebab: `listRegionsInUse` (job `prayer_sync`) hanya mengambil kota milik user yang SUDAH selesai onboarding, sedangkan onboarding butuh jadwal kota itu untuk selesai. Pembeli pertama di setiap kota tidak pernah bisa lanjut.
+- Perbaikan: (1) syarat `onboarding_completed` dihapus dari `listRegionsInUse`; (2) `PUT /me/location` mode wilayah tanpa jadwal tersimpan memanggil `fillRegionNow`: ambil bulan ini dari provider untuk kota itu saja (batas tunggu 10 dtk, maks 6 per user per 10 menit), gagal/lambat = job `prayer_sync {region_id}` (dedupe per kota); (3) layar onboarding: pesan "sedang kami siapkan", tombol "Coba lagi", cek ulang otomatis tiap 20 dtk (4 kali).
+- Jadwal tetap hanya dari provider (EQuran), tidak ada angka tebakan.
+- Gerbang: typecheck 0, lint 0, unit + db 1634 lulus + 3 skip (89 file). E2E tidak dijalankan di sesi ini.
+- Deploy: tanpa migration. `git pull`, build, restart `munaja-web` dan `munaja-worker`. Web butuh `PRAYER_PROVIDER=equran` di env yang sama dengan worker (sudah, satu file `/etc/munaja/munaja.env`).
+- Untuk pembeli yang sudah macet: buka app lagi, pilih kota ulang (atau tekan "Coba lagi").

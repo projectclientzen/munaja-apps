@@ -41,13 +41,17 @@ export function providerRegionId(r: RegionRow): string {
   return makeEquranRegionId(r.province_name, r.city_name);
 }
 
-/** Regions that real, active users have chosen. Others are not worth a provider call. */
+/**
+ * Regions that real, active users have chosen. Others are not worth a provider call.
+ * A user still in onboarding counts: the last onboarding step needs this region's Fajr time, so waiting for
+ * `onboarding_completed` would mean the first user of a city could never finish (bug 2026-12-03).
+ */
 export async function listRegionsInUse(q: Queryable, nowIso: string): Promise<RegionRow[]> {
   return q.query<RegionRow>(
     `select distinct r.id, r.province_name, r.city_name, r.provider_region_code, r.timezone
      from public.regions r
      join public.profiles p on p.region_id = r.id
-     where r.is_supported and p.onboarding_completed
+     where r.is_supported
        and exists (select 1 from public.access_entitlements e where e.user_id = p.user_id and e.status = 'active'
                    and e.starts_at <= $1::timestamptz and (e.expires_at is null or e.expires_at > $1::timestamptz))
      order by r.id`,
@@ -109,6 +113,70 @@ export async function upsertDays(q: Queryable, regionId: string, provider: strin
   return rows.length;
 }
 
+/** One region: this month, and next month when this one is running out. Failures are added to `out`, never thrown. */
+async function syncRegion(
+  withTx: <T>(fn: (q: Queryable) => Promise<T>) => Promise<T>,
+  provider: PrayerTimeProvider,
+  r: RegionRow,
+  now: Date,
+  deps: Pick<SyncDeps, "leadDays" | "log">,
+  out: SyncResult,
+): Promise<void> {
+  let providerId: string;
+  try {
+    providerId = providerRegionId(r);
+    const tz = timezoneForProvince(parseEquranRegionId(providerId).provinsi);
+    if (tz !== r.timezone) throw new Error(`timezone mismatch: region ${r.timezone}, provider ${tz}`);
+  } catch (e) {
+    out.failures.push({ region_id: r.id, month: "-", reason: e instanceof Error ? e.message : String(e) });
+    return;
+  }
+  for (const { year, month } of monthsNeeded(now, r.timezone, deps.leadDays ?? 7)) {
+    try {
+      if (await withTx((q) => isFresh(q, r.id, provider.name, year, month, now))) {
+        out.fresh += 1;
+        continue;
+      }
+      const days = await provider.fetchMonth(providerId, year, month);
+      out.rowsWritten += await withTx((q) => upsertDays(q, r.id, provider.name, days));
+      out.fetched += 1;
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : String(e);
+      out.failures.push({ region_id: r.id, month: ym(year, month), reason });
+      deps.log("prayer_sync_region_failed", { region_id: r.id, month: ym(year, month), reason });
+    }
+  }
+}
+
+/**
+ * Fills one region right away, for the user who just chose it (onboarding, settings). Same cache rules as the job:
+ * a complete valid month is not fetched again, so choosing a city that already has data costs no provider call.
+ * Returns the result instead of throwing, so the caller can fall back to the job. DEMO and unsupported regions are skipped.
+ */
+export async function syncOneRegion(
+  withTx: <T>(fn: (q: Queryable) => Promise<T>) => Promise<T>,
+  deps: SyncDeps,
+  regionId: string,
+): Promise<SyncResult> {
+  const out: SyncResult = { regions: 0, fetched: 0, fresh: 0, rowsWritten: 0, failures: [] };
+  if (!deps.provider) {
+    out.failures.push({ region_id: regionId, month: "-", reason: deps.providerProblem ?? "No prayer-time provider is configured." });
+    return out;
+  }
+  const rows = await withTx((q) =>
+    q.query<RegionRow>(
+      `select r.id, r.province_name, r.city_name, r.provider_region_code, r.timezone
+       from public.regions r where r.id = $1::uuid and r.is_supported`,
+      [regionId],
+    ),
+  );
+  const r = rows[0];
+  if (!r || isDemoRegion(r)) return out;
+  out.regions = 1;
+  await syncRegion(withTx, deps.provider, r, deps.now(), deps, out);
+  return out;
+}
+
 /**
  * Fills prayer_times for the regions people use (PRD §14.4): this month, and next month when this one is running out.
  * The table is the cache. A month that is already complete and valid is not fetched again, so a retry after a partial
@@ -131,32 +199,7 @@ export async function syncPrayerTimes(
   const regions = (await withTx((q) => listRegionsInUse(q, now.toISOString()))).filter((r) => !isDemoRegion(r));
   const out: SyncResult = { regions: regions.length, fetched: 0, fresh: 0, rowsWritten: 0, failures: [] };
 
-  for (const r of regions) {
-    let providerId: string;
-    try {
-      providerId = providerRegionId(r);
-      const tz = timezoneForProvince(parseEquranRegionId(providerId).provinsi);
-      if (tz !== r.timezone) throw new Error(`timezone mismatch: region ${r.timezone}, provider ${tz}`);
-    } catch (e) {
-      out.failures.push({ region_id: r.id, month: "-", reason: e instanceof Error ? e.message : String(e) });
-      continue;
-    }
-    for (const { year, month } of monthsNeeded(now, r.timezone, deps.leadDays ?? 7)) {
-      try {
-        if (await withTx((q) => isFresh(q, r.id, provider.name, year, month, now))) {
-          out.fresh += 1;
-          continue;
-        }
-        const days = await provider.fetchMonth(providerId, year, month);
-        out.rowsWritten += await withTx((q) => upsertDays(q, r.id, provider.name, days));
-        out.fetched += 1;
-      } catch (e) {
-        const reason = e instanceof Error ? e.message : String(e);
-        out.failures.push({ region_id: r.id, month: ym(year, month), reason });
-        deps.log("prayer_sync_region_failed", { region_id: r.id, month: ym(year, month), reason });
-      }
-    }
-  }
+  for (const r of regions) await syncRegion(withTx, provider, r, now, deps, out);
   if (out.failures.length > 0) {
     throw new JobError(
       `prayer_sync: ${out.failures.length} of ${regions.length} region(s) failed (first: ${out.failures[0]!.reason}). Fetched ${out.fetched}, already fresh ${out.fresh}.`,

@@ -141,3 +141,9 @@ Detail dan bukti: `docs/sessions/U2.md`. Semua yang berlabel PROVISIONAL menungg
 - 17 Nov: probe Scalev nyata (Hermes) pada order lunas produk lain: GET /v3/orders/{id} terbaca parser app (payment_status, status, orderlines variant angka + SKU, paidAt ditemukan). createdAt tidak ditemukan di detail (sweep memakai paidAt dulu, aman). Verdict benar: unknown_variant. Daftar order: format ringkasan, sudah diperbaiki (1e4e435). Sisa: uji order Munajaa nyata (Tes 2).
 - 17 Nov: pesan pengingat tahajud/Subuh/Al-Kahfi disetujui owner, dua varian (A dan B) dipakai bergantian. Pengingat tidur ditunda sampai owner menyediakan bank pesan (default orchestrator: launching tanpa bedtime). Brief `docs/briefs/N1-PUSH.md`.
 - 18 Nov: owner menyetujui 30 pesan pengingat tidur buatan orchestrator ("pake itu aja yang kamu buat"). Sumber `content/notif-bedtime.v1.json`, diisi ke `notification_templates` (published, aktif) oleh migration 20261119030000. Pilihan "Pengingat tidur" kini tampil di semua mode.
+
+## 2026-12-03: jadwal Subuh untuk kota baru saat onboarding
+| # | Keputusan | Alasan | Alternatif ditolak |
+|---|-----------|--------|--------------------|
+| PF-1 | `PUT /me/location` boleh memanggil provider jadwal salat untuk SATU kota bila belum ada jadwal tersimpan (bukan prinsip "API tidak pernah memanggil provider" untuk kasus lain) | Pembeli pertama di kota baru harus bisa selesai onboarding dalam satu langkah. Panggilan dibatasi: hanya kota tanpa cache, hanya user dengan akses aktif (`set_location` mengecek), maks 6 per 10 menit per user, tunggu maks 10 dtk | Hanya job (pembeli menunggu 15-60 dtk tanpa kepastian) |
+| PF-2 | `prayer_sync` mengambil kota semua user aktif yang sudah memilih wilayah, tanpa syarat onboarding selesai | Syarat lama membuat deadlock | - |
