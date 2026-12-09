@@ -171,3 +171,6 @@ Detail dan bukti: `docs/sessions/U2.md`. Semua yang berlabel PROVISIONAL menungg
 | SW-2 | Timeout client 30 dtk default, `SCALEV_HTTP_TIMEOUT_MS` (1-120 dtk) | Lonjakan 7-7,6 dtk terukur; 10 dtk membuat 41 job dead | Kecilkan page_size (terukur tidak lebih cepat) |
 | SW-3 | Batas waktu total sweep 200 dtk (di luar brief) | 16 panggilan x 30 dtk melewati lease job 300 dtk | Naikkan lease untuk semua job |
 | SW-4 | 41 job sweep dead tidak di-requeue | Sweep tiap 10 menit menutup jendela yang sama; requeue hanya mengulang | Requeue manual |
+
+## 2026-12-09: keputusan owner, order dibatalkan/refund setelah akses aktif
+- Owner memilih opsi a ("biarin"): akses pembeli tetap aktif bila order dibatalkan atau di-refund di Scalev setelah lunas. Tidak ada pencabutan otomatis dan tidak ada antrean tinjauan admin baru. Perilaku yang ada tetap: bila event perubahan status sampai, order hanya ditandai `post_payment_change` (Q7). Ditinjau ulang bila refund mulai sering.
