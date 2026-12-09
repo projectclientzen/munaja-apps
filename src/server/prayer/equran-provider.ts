@@ -21,6 +21,8 @@ export interface EquranProviderOptions {
   fetchImpl?: typeof fetch;
 }
 
+const TOP_KEYS: ReadonlySet<string> = new Set(["code", "message", "data"]);
+
 const defaultLog = (e: LogEntry) => console.warn(JSON.stringify({ scope: "prayer.equran", ...e }));
 
 export class EquranProvider implements PrayerTimeProvider {
@@ -49,12 +51,21 @@ export class EquranProvider implements PrayerTimeProvider {
     const timezone = timezoneForProvince(provinsi);
     const req: EquranRequest = { provinsi, kabkota, bulan: month, tahun: year };
 
-    const raw = await this.post(req);
+    const raw = await this.get(req);
+    const extra = raw && typeof raw === "object" ? Object.keys(raw).filter((k) => !TOP_KEYS.has(k)) : [];
+    if (extra.length > 0) this.o.log({ event: "unexpected_top_level_keys", keys: extra.slice(0, 5) });
     let body: EquranMonth;
     try {
       body = validateEquranMonth(raw, req);
     } catch (err) {
-      this.o.log({ event: "month_rejected", provinsi, kabkota, month, year, reason: err instanceof Error ? err.message : String(err) });
+      this.o.log({
+        event: "month_rejected",
+        provinsi,
+        kabkota,
+        month,
+        year,
+        reason: err instanceof Error ? err.message : String(err),
+      });
       throw err;
     }
 
@@ -64,7 +75,14 @@ export class EquranProvider implements PrayerTimeProvider {
       const cc = crossCheckMonth(body.data.jadwal, year, month, timezone, at);
       verification = cc.withinThreshold ? "verified" : "needs_review";
       if (!cc.withinThreshold) {
-        this.o.log({ event: "crosscheck_failed", provinsi, kabkota, month, year, maxDiffMin: Math.round(cc.maxDiffMin * 10) / 10 });
+        this.o.log({
+          event: "crosscheck_failed",
+          provinsi,
+          kabkota,
+          month,
+          year,
+          maxDiffMin: Math.round(cc.maxDiffMin * 10) / 10,
+        });
       }
     } else {
       this.o.log({ event: "crosscheck_skipped_no_coordinates", provinsi, kabkota });
@@ -89,14 +107,20 @@ export class EquranProvider implements PrayerTimeProvider {
     }));
   }
 
-  private async post(req: EquranRequest): Promise<unknown> {
+  /** GET with query parameters. EQuran turns off the old POST form on 31 Jan 2027 (notice in its responses, Dec 2026). */
+  private async get(req: EquranRequest): Promise<unknown> {
+    const q = new URLSearchParams({
+      provinsi: req.provinsi,
+      kabkota: req.kabkota,
+      bulan: String(req.bulan),
+      tahun: String(req.tahun),
+    });
     let lastErr = "";
     for (let attempt = 0; attempt <= this.o.maxRetries; attempt++) {
       try {
-        const res = await this.o.fetchImpl(this.o.baseUrl, {
-          method: "POST",
-          headers: { "content-type": "application/json", "user-agent": this.o.userAgent },
-          body: JSON.stringify(req),
+        const res = await this.o.fetchImpl(`${this.o.baseUrl}?${q.toString()}`, {
+          method: "GET",
+          headers: { accept: "application/json", "user-agent": this.o.userAgent },
           signal: AbortSignal.timeout(this.o.timeoutMs),
         });
         if (res.ok) return await res.json();

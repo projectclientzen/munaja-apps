@@ -17,7 +17,12 @@ const dayRow = z.strictObject({
   isya: hhmm,
 });
 
-export const equranMonthSchema = z.strictObject({
+/**
+ * The top level is not strict: EQuran added a `deprecation` notice next to `data` (Dec 2026) and a strict check
+ * rejected every month for every city. Extra top-level keys carry no schedule data, so they are logged and ignored.
+ * Everything inside `data`, which is what the app stores, stays strict.
+ */
+export const equranMonthSchema = z.object({
   code: z.number(),
   message: z.string(),
   data: z.strictObject({
@@ -57,7 +62,8 @@ function reject(reason: string): never {
  */
 export function validateEquranMonth(raw: unknown, req: EquranRequest): EquranMonth {
   const parsed = equranMonthSchema.safeParse(raw);
-  if (!parsed.success) reject(`schema: ${parsed.error.issues[0]?.path.join(".") ?? ""} ${parsed.error.issues[0]?.message ?? ""}`.trim());
+  if (!parsed.success)
+    reject(`schema: ${parsed.error.issues[0]?.path.join(".") ?? ""} ${parsed.error.issues[0]?.message ?? ""}`.trim());
   const body = parsed.data;
 
   if (body.code !== 200) reject(`code ${body.code}`);
@@ -82,7 +88,8 @@ export function validateEquranMonth(raw: unknown, req: EquranRequest): EquranMon
     const fajr = mins(row.subuh);
     const maghrib = mins(row.maghrib);
     if (fajr < FAJR_RANGE[0] || fajr > FAJR_RANGE[1]) reject(`day ${dayNo}: subuh ${row.subuh} out of range`);
-    if (maghrib < MAGHRIB_RANGE[0] || maghrib > MAGHRIB_RANGE[1]) reject(`day ${dayNo}: maghrib ${row.maghrib} out of range`);
+    if (maghrib < MAGHRIB_RANGE[0] || maghrib > MAGHRIB_RANGE[1])
+      reject(`day ${dayNo}: maghrib ${row.maghrib} out of range`);
   });
 
   return body;

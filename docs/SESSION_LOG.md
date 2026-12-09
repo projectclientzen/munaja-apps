@@ -255,3 +255,13 @@ Branch `claude/u1b-quran-reports-settings`, basis `main` @ `0e5cfd2`. Detail dan
 - Gerbang: typecheck 0, lint 0, unit + db 1642 lulus + 3 skip (89 file). E2E tidak dijalankan.
 - Deploy: tanpa migration. `git pull`, `pnpm build`, restart `munaja-app` (web). Worker tidak berubah tapi aman di-restart.
 - Sisa / perlu dicek setelah deploy: pencarian `search_field=customer_email` belum diuji di API nyata dari kode ini (sudah dicoba lewat MCP Scalev: bentuk respons sama, pencarian longgar). Sweep Scalev masih mati (timeout 10 dtk), terpisah dari fitur ini.
+
+## Fix onboarding macet di "Jadwal Subuh" lagi (branch `claude/dreamy-mendel-a1cvcl`, 2026-12-09)
+- Laporan owner: pembeli berhenti di langkah 3 ("Jadwal Subuh untuk kota ini sedang kami siapkan").
+- Sebab: EQuran menambah kunci `deprecation` di semua respons POST (pemberitahuan POST dimatikan 31 Jan 2027). Skema app strict di level atas, jadi setiap bulan setiap kota ditolak. Diuji: 517/517 kota gagal sebelum fix, 517/517 lolos sesudah (lewat kode provider app, API nyata, Desember 2026).
+- Dampak bila tidak diperbaiki: semua kota baru macet di onboarding; user lama kehilangan jadwal mulai 1 Jan (sync Januari mulai 24 Des akan gagal).
+- Dikerjakan: GET dengan query, level atas respons tidak strict (kunci tambahan dicatat), test baru untuk GET dan notice. Keputusan EQ-1..3.
+- Gerbang: typecheck 0, lint 0, unit + db 1645 lulus + 3 skip (89 file). E2E tidak dijalankan.
+- Deploy: tanpa migration. Build + restart `munaja-app` DAN `munaja-worker` (worker memakai provider yang sama untuk sync 6 jam).
+- Pembeli yang macet: tekan "Coba lagi" setelah deploy, atau tunggu sync berikutnya (maks 6 jam).
+- Pertanyaan owner: kota dataran tinggi berselisih 7-8 mnt dari hitungan astronomis (toleransi 6). Tidak memblokir. Perlu ditinjau? (EQ-3)

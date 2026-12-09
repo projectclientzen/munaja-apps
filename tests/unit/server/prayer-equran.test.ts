@@ -87,6 +87,7 @@ describe("validateEquranMonth", () => {
       m.data.jadwal[1]!.isya = "20:00";
     }, /maghrib .* out of range/],
     ["an unknown field appears (strict)", (m) => (m.data.jadwal[0]!.extra = "x"), /schema/],
+    ["an unknown field appears inside data (strict)", (m) => ((m.data as Record<string, unknown>).extra = "x"), /schema/],
   ];
   it("accepts zone-edge times such as Central Kalimantan maghrib 17:12 WIB", () => {
     expect(() =>
@@ -100,6 +101,10 @@ describe("validateEquranMonth", () => {
   });
   it.each(broken)("rejects the whole month when %s", (_name, fn, re) => {
     expect(() => validateEquranMonth(mutated(fn), REQ)).toThrow(re);
+  });
+
+  it("ignores extra top-level keys next to data (EQuran deprecation notice, Dec 2026)", () => {
+    expect(validateEquranMonth({ ...fixtureMonth(), deprecation: { sunset: "2027-01-31" } }, REQ).data.jadwal).toHaveLength(30);
   });
 
   it("rejects a body that is not an object", () => {
@@ -151,7 +156,7 @@ describe("EquranProvider with a fake server", () => {
   let server: Server;
   let baseUrl: string;
   let queue: ((req: IncomingMessage, res: ServerResponse) => void)[] = [];
-  let seen: { headers: IncomingMessage["headers"]; body: string }[] = [];
+  let seen: { method: string; url: string; headers: IncomingMessage["headers"]; body: string }[] = [];
   let logs: LogEntry[] = [];
 
   const json = (status: number, body: unknown) => (_req: IncomingMessage, res: ServerResponse) => {
@@ -166,7 +171,7 @@ describe("EquranProvider with a fake server", () => {
       let body = "";
       req.on("data", (c) => (body += c));
       req.on("end", () => {
-        seen.push({ headers: req.headers, body });
+        seen.push({ method: req.method ?? "", url: req.url ?? "", headers: req.headers, body });
         (queue.shift() ?? json(500, {}))(req, res);
       });
     });
@@ -203,13 +208,24 @@ describe("EquranProvider with a fake server", () => {
     expect(new Date(d.fajrAt).getTime()).toBeLessThan(new Date(d.maghribAt as string).getTime());
   });
 
-  it("sends only the region and a generic user agent", async () => {
+  it("sends only the region and a generic user agent, as a GET (POST ends 31 Jan 2027)", async () => {
     queue = [json(200, fixtureMonth())];
     await make().fetchMonth(REGION, 2026, 11);
-    expect(JSON.parse(seen[0]!.body)).toEqual(REQ);
+    expect(seen[0]!.method).toBe("GET");
+    expect(seen[0]!.body).toBe("");
+    const url = new URL(seen[0]!.url, "http://x");
+    expect(url.pathname).toBe("/api/v2/shalat");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ provinsi: "DKI Jakarta", kabkota: "Kota Jakarta", bulan: "11", tahun: "2026" });
     expect(seen[0]!.headers["user-agent"]).toBe("tahajud-tracker/0.1");
     expect(Object.keys(seen[0]!.headers)).not.toContain("authorization");
     expect(Object.keys(seen[0]!.headers)).not.toContain("cookie");
+  });
+
+  it("accepts a month with an extra top-level notice and logs the key (EQuran deprecation notice, Dec 2026)", async () => {
+    queue = [json(200, { ...fixtureMonth(), deprecation: { method: "POST", sunset: "2027-01-31" } })];
+    const days = await make().fetchMonth(REGION, 2026, 11);
+    expect(days).toHaveLength(30);
+    expect(logs).toContainEqual({ event: "unexpected_top_level_keys", keys: ["deprecation"] });
   });
 
   it("marks the month needs_review when the cross-check fails", async () => {
