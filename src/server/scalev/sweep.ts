@@ -9,6 +9,11 @@ import { hasAllowedVariant, allowlistIsEmpty } from "./variant-resolver";
 /** Orders listed per Scalev call, and how many pages one sweep reads per payment status. 200 orders at most. */
 const PAGE_SIZE = 25;
 const MAX_PAGES = 8;
+/**
+ * Wall-clock budget for the list calls of one sweep. 16 calls at a 30 s timeout could outlast the job lease (300 s) and
+ * let another worker take the job. A sweep that runs out of time keeps what it filed; the next one (10 min) goes on.
+ */
+export const SWEEP_BUDGET_MS = 200_000;
 
 export interface SweepResult {
   heal: { given_up: number; requeued: number };
@@ -18,6 +23,8 @@ export interface SweepResult {
   skippedOtherProduct: number;
   alreadyKnown: number;
   enqueued: number;
+  /** The time budget ran out before every page was read. */
+  stoppedEarly?: boolean;
 }
 
 /**
@@ -29,7 +36,13 @@ export interface SweepResult {
  * NEEDS_VERIFICATION: the list endpoint and its response shape are from the docs only. An unreadable response ends the
  * poll quietly ("NEEDS_VERIFICATION") instead of failing every 10 minutes; set SCALEV_SWEEP_ENABLED=false to stop polling.
  */
-export async function sweepOrders(svc: Services, opts: { windowHours: number }): Promise<SweepResult> {
+export async function sweepOrders(
+  svc: Services,
+  opts: { windowHours: number; budgetMs?: number },
+): Promise<SweepResult> {
+  const started = Date.now();
+  const budgetMs = opts.budgetMs ?? SWEEP_BUDGET_MS;
+  let calls = 0;
   const now = svc.now();
   const rt = svc.scalev;
   const heal = await svc.db.asService((q) =>
@@ -57,9 +70,16 @@ export async function sweepOrders(svc: Services, opts: { windowHours: number }):
 
   const since = now.getTime() - opts.windowHours * 3600_000;
   try {
-    for (const paymentStatus of ["paid", "settled"] as const) {
+    statuses: for (const paymentStatus of ["paid", "settled"] as const) {
       let cursor: string | null = null;
       for (let page = 0; page < MAX_PAGES; page++) {
+        // The first call always runs, so a sweep never ends without reading the newest orders.
+        if (calls > 0 && Date.now() - started >= budgetMs) {
+          out.stoppedEarly = true;
+          svc.log("scalev_sweep_budget_spent", { calls, elapsed_ms: Date.now() - started });
+          break statuses;
+        }
+        calls += 1;
         const res = await rt.client.listOrders({
           storeId: rt.config.storeId,
           paymentStatus,

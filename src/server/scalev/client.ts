@@ -205,6 +205,12 @@ export function retryAfterFrom(headers: Headers, nowMs: number): number | null {
   return Math.min(3600, Math.max(1, Math.ceil(seconds)));
 }
 
+/**
+ * Per request. Scalev list calls take ~0.6 s at the median but spiked to 7-7.6 s (VPS, 9 Dec 2026), so 10 s failed sweeps.
+ * Override with SCALEV_HTTP_TIMEOUT_MS.
+ */
+export const DEFAULT_SCALEV_TIMEOUT_MS = 30_000;
+
 export class ScalevClient implements ScalevApi {
   private readonly base: string;
   private readonly key: string;
@@ -214,7 +220,7 @@ export class ScalevClient implements ScalevApi {
   constructor(opts: ClientOptions) {
     this.base = opts.baseUrl.replace(/\/+$/, "");
     this.key = opts.apiKey;
-    this.timeoutMs = opts.timeoutMs ?? 10_000;
+    this.timeoutMs = opts.timeoutMs ?? DEFAULT_SCALEV_TIMEOUT_MS;
     this.doFetch = opts.fetchImpl ?? fetch;
   }
 
@@ -240,7 +246,8 @@ export class ScalevClient implements ScalevApi {
       payment_status: opts.paymentStatus,
       page_size: String(opts.pageSize ?? 25),
     });
-    if (opts.cursor) q.set("cursor", opts.cursor);
+    // Scalev reads only `next_cursor`. `cursor` is silently ignored and returns page 1 again (measured 9 Dec 2026).
+    if (opts.cursor) q.set("next_cursor", opts.cursor);
     const page = parseOrderPage(await this.request(`/v3/orders?${q.toString()}`));
     if (!page) throw new ScalevApiError("bad_response", "Response is not an order list we can read", 200);
     return page;

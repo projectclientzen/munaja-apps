@@ -61,7 +61,14 @@ function buildScalev(env: Record<string, string | undefined>): ScalevRuntime {
   } catch (e) {
     problems.push(e instanceof Error ? e.message : String(e));
   }
-  const client = config.apiKey && problems.length === 0 ? new ScalevClient({ baseUrl: config.apiBase, apiKey: config.apiKey }) : null;
+  const client =
+    config.apiKey && problems.length === 0
+      ? new ScalevClient({
+          baseUrl: config.apiBase,
+          apiKey: config.apiKey,
+          timeoutMs: config.httpTimeoutMs ?? undefined,
+        })
+      : null;
   if (!config.apiKey) problems.push("SCALEV_API_KEY is not set.");
   return { config, client, pepper, problem: problems.length > 0 ? problems.join(" ") : undefined };
 }
@@ -77,7 +84,9 @@ export async function createServices(
   let prayerProviderProblem = opts.prayerProviderProblem;
   if (opts.prayerProvider === undefined) {
     if (config.prayerProvider === "equran") prayerProvider = new EquranProvider();
-    else prayerProviderProblem = "PRAYER_PROVIDER is not set. Use PRAYER_PROVIDER=equran after permission to use EQuran.id is confirmed.";
+    else
+      prayerProviderProblem =
+        "PRAYER_PROVIDER is not set. Use PRAYER_PROVIDER=equran after permission to use EQuran.id is confirmed.";
   }
   return {
     db: opts.db ?? (await getDb()),

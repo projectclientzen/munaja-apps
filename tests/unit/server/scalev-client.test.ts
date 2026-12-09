@@ -152,7 +152,9 @@ describe("listing orders (NEEDS_VERIFICATION)", () => {
       page_size: "25",
     });
     await client().listOrders({ storeId: "2785", paymentStatus: "settled", cursor: "abc" });
-    expect(fake.seen[1]!.query.get("cursor")).toBe("abc");
+    // Scalev reads `next_cursor`; `cursor` is ignored there (measured 9 Dec 2026).
+    expect(fake.seen[1]!.query.get("next_cursor")).toBe("abc");
+    expect(fake.seen[1]!.query.has("cursor")).toBe(false);
   });
 
   it("finds the list in data.results, data, or results, and says bad_response when there is none", () => {

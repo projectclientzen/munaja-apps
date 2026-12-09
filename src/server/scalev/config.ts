@@ -20,6 +20,8 @@ export interface ScalevConfig {
   minAmountIdr: number | null;
   /** Poll Scalev for paid orders that never sent a webhook. */
   sweepEnabled: boolean;
+  /** Per-request timeout of the Scalev client (SCALEV_HTTP_TIMEOUT_MS). Null = the client default (30 s). */
+  httpTimeoutMs: number | null;
 }
 
 export interface AllowedVariants {
@@ -72,6 +74,8 @@ export function loadScalevConfig(env: Record<string, string | undefined> = proce
   const min = env.SCALEV_MIN_AMOUNT_IDR?.trim();
   const minAmount = min && /^\d+$/.test(min) ? Number(min) : null;
   const sweep = env.SCALEV_SWEEP_ENABLED?.trim().toLowerCase();
+  const rawTimeout = env.SCALEV_HTTP_TIMEOUT_MS?.trim();
+  const timeout = rawTimeout && /^\d+$/.test(rawTimeout) ? Number(rawTimeout) : null;
   return {
     apiBase: parseApiBase(env.SCALEV_API_BASE, env),
     apiKey: env.SCALEV_API_KEY?.trim() || null,
@@ -83,5 +87,7 @@ export function loadScalevConfig(env: Record<string, string | undefined> = proce
     allowedVariants: parseAllowedVariants(env.SCALEV_ALLOWED_VARIANT_IDS),
     minAmountIdr: minAmount,
     sweepEnabled: sweep !== "false" && sweep !== "0",
+    // Whole milliseconds between 1 s and 120 s. Anything else falls back to the default instead of guessing.
+    httpTimeoutMs: timeout !== null && timeout >= 1_000 && timeout <= 120_000 ? timeout : null,
   };
 }

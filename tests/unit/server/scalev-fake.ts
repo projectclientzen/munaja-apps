@@ -30,7 +30,7 @@ export class FakeScalev {
   readonly seen: SeenRequest[] = [];
   /** Per order id: replies in order. The last one repeats. */
   private readonly orders = new Map<string, Reply[]>();
-  /** Per payment_status: pages by cursor ("" = first page). */
+  /** Per payment_status: pages by the `next_cursor` query param ("" = first page). */
   private readonly lists = new Map<string, Map<string, Reply>>();
   /** Per search text of `search_field=customer_email`. */
   private readonly searches = new Map<string, Reply>();
@@ -99,7 +99,8 @@ export class FakeScalev {
     } else if (url.pathname === "/v3/orders") {
       const page = this.lists
         .get(url.searchParams.get("payment_status") ?? "")
-        ?.get(url.searchParams.get("cursor") ?? "");
+        // Scalev reads only `next_cursor` (measured 9 Dec 2026); a `cursor` param is ignored and gives page 1 again.
+        ?.get(url.searchParams.get("next_cursor") ?? "");
       reply = page ?? { status: 200, body: { code: 200, status: "success", data: { results: [], has_next: false } } };
     }
     if (reply.delayMs) await new Promise((r) => setTimeout(r, reply.delayMs));

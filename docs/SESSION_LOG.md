@@ -265,3 +265,10 @@ Branch `claude/u1b-quran-reports-settings`, basis `main` @ `0e5cfd2`. Detail dan
 - Deploy: tanpa migration. Build + restart `munaja-app` DAN `munaja-worker` (worker memakai provider yang sama untuk sync 6 jam).
 - Pembeli yang macet: tekan "Coba lagi" setelah deploy, atau tunggu sync berikutnya (maks 6 jam).
 - Pertanyaan owner: kota dataran tinggi berselisih 7-8 mnt dari hitungan astronomis (toleransi 6). Tidak memblokir. Perlu ditinjau? (EQ-3)
+
+## SCALEV-SWEEP-FIX (branch `claude/dreamy-mendel-a1cvcl`, 2026-12-09)
+- Brief dari Hermes (`docs/briefs/SCALEV-SWEEP-FIX.md`): sweep memakai param `cursor` yang diabaikan Scalev, dan timeout 10 dtk.
+- Dikerjakan: `next_cursor`, fake meniru Scalev, test regresi (gagal sebelum fix, lulus sesudah), `SCALEV_HTTP_TIMEOUT_MS` default 30 dtk, batas waktu sweep 200 dtk (tambahan, alasan di SW-3). Detail + bukti: `docs/sessions/SCALEV-SWEEP-FIX.md`.
+- Gerbang: typecheck 0, lint 0, test 1648 lulus + 3 skip (89 file), test:db 374 lulus (18 file). E2E tidak dijalankan.
+- Deploy: tanpa migration. Build + restart `munaja-worker` (sweep) dan `munaja-app` (timeout client juga dipakai web).
+- Sisa: verifikasi di production dengan query di laporan sesi.

@@ -126,7 +126,7 @@ describe("SCALEV-11 the sweeper finds paid orders whose webhook never came", () 
     const w = makeWorkerEnv(db, fake, T0);
     const out = await sweepOrders(w.svc, { windowHours: 72 });
     expect(out).toMatchObject({ listed: 3, enqueued: 3 });
-    expect(fake.seen.filter((r) => r.path === "/v3/orders").map((r) => r.query.get("cursor"))).toEqual([
+    expect(fake.seen.filter((r) => r.path === "/v3/orders").map((r) => r.query.get("next_cursor"))).toEqual([
       null,
       "p2",
       "p3",
@@ -137,6 +137,33 @@ describe("SCALEV-11 the sweeper finds paid orders whose webhook never came", () 
     for (let i = 0; i < 20; i++) fake.onList("paid", page([], `c${i + 1}`), i === 0 ? "" : `c${i}`);
     await sweepOrders(w.svc, { windowHours: 72 });
     expect(fake.seen.filter((r) => r.query.get("payment_status") === "paid")).toHaveLength(8);
+  });
+
+  it("regression 9 Dec 2026: pages are asked with next_cursor, so page 3 is not page 1 again", async () => {
+    // Before the fix the client sent `cursor`, Scalev ignored it, and every page was page 1 (seen on the VPS).
+    fake.onList("paid", page([orderRow(ORDER_ID)], "c2"));
+    fake.onList("paid", page([orderRow(OTHER_ORDER)], "c3"), "c2");
+    fake.onList("paid", page([orderRow(THIRD_ORDER, { created_at: "2026-11-11T08:00:00Z" })]), "c3");
+    const w = makeWorkerEnv(db, fake, T0);
+    const out = await sweepOrders(w.svc, { windowHours: 72 });
+    const paid = fake.seen.filter((r) => r.path === "/v3/orders" && r.query.get("payment_status") === "paid");
+    expect(paid).toHaveLength(3);
+    for (const r of paid) expect(r.query.has("cursor")).toBe(false);
+    expect(paid.map((r) => r.query.get("next_cursor"))).toEqual([null, "c2", "c3"]);
+    // Three different orders, and the oldest one, on page 3, is filed like the others.
+    expect(out).toMatchObject({ listed: 3, enqueued: 3 });
+    expect((await events()).map((e) => e.scalev_order_id)).toEqual(
+      expect.arrayContaining([ORDER_ID, OTHER_ORDER, THIRD_ORDER]),
+    );
+  });
+
+  it("stops paging when the time budget is spent, keeps what it filed, and says so", async () => {
+    fake.onList("paid", page([orderRow(ORDER_ID)], "c2"));
+    fake.onList("paid", page([orderRow(OTHER_ORDER)]), "c2");
+    const w = makeWorkerEnv(db, fake, T0);
+    const out = await sweepOrders(w.svc, { windowHours: 72, budgetMs: 0 });
+    expect(out).toMatchObject({ listed: 1, enqueued: 1, stoppedEarly: true });
+    expect(fake.seen.filter((r) => r.path === "/v3/orders")).toHaveLength(1);
   });
 
   it("stops at a page that lies entirely outside the window; a partly old page is read on (T9 F9)", async () => {
@@ -151,7 +178,11 @@ describe("SCALEV-11 the sweeper finds paid orders whose webhook never came", () 
       ),
     );
     fake.onList("paid", page([orderRow(THIRD_ORDER, { created_at: "2026-11-02T00:00:00Z" })], "more2"), "more");
-    fake.onList("paid", page([orderRow("0192f3a0-7b1c-7d2e-8a41-5c6d7e8f9a04", { created_at: "2026-11-01T00:00:00Z" })]), "more2");
+    fake.onList(
+      "paid",
+      page([orderRow("0192f3a0-7b1c-7d2e-8a41-5c6d7e8f9a04", { created_at: "2026-11-01T00:00:00Z" })]),
+      "more2",
+    );
     const w = makeWorkerEnv(db, fake, T0);
     const out = await sweepOrders(w.svc, { windowHours: 72 });
     expect(out.enqueued).toBe(1);

@@ -163,3 +163,11 @@ Detail dan bukti: `docs/sessions/U2.md`. Semua yang berlabel PROVISIONAL menungg
 | EQ-1 | Request jadwal pindah dari POST (body JSON) ke GET (query `provinsi`, `kabkota`, `bulan`, `tahun`) | Respons POST EQuran kini membawa notice: POST dimatikan 31 Jan 2027. Respons GET identik isinya (dicek 9 Des untuk Kota Jakarta Desember 2026) | Tetap POST sampai Januari |
 | EQ-2 | Level atas respons tidak lagi strict: kunci selain `code`, `message`, `data` diabaikan dan dicatat di log (`unexpected_top_level_keys`). Isi `data` dan baris `jadwal` tetap strict | Kunci `deprecation` membuat SEMUA bulan semua kota ditolak (517/517 gagal), jadi kota baru macet di onboarding dan jadwal Januari user lama akan gagal mulai 24 Des. Kunci tambahan di luar `data` tidak membawa angka jadwal | Tetap strict di semua level (rapuh terhadap metadata baru) |
 | EQ-3 | Selisih cek silang 7-8 menit di kota dataran tinggi (Bandung, Bogor, Garut, Wonosobo, Kerinci, dst.) tetap `needs_review`, tidak diubah | Tidak memblokir pembeli (hanya tanda di kesehatan admin). Kemungkinan karena ketinggian/ihtiyat Kemenag; perlu keputusan owner apakah toleransi 6 menit dinaikkan. Needs verification | Menaikkan toleransi tanpa sumber |
+
+## 2026-12-09: SCALEV-SWEEP-FIX
+| # | Keputusan | Alasan | Alternatif ditolak |
+|---|-----------|--------|--------------------|
+| SW-1 | Param halaman Scalev `next_cursor`; fake test hanya membaca `next_cursor` | Diukur Hermes di VPS: `cursor` diabaikan, 8 halaman = halaman 1. Fake lama membaca `cursor` sehingga menutupi bug | - |
+| SW-2 | Timeout client 30 dtk default, `SCALEV_HTTP_TIMEOUT_MS` (1-120 dtk) | Lonjakan 7-7,6 dtk terukur; 10 dtk membuat 41 job dead | Kecilkan page_size (terukur tidak lebih cepat) |
+| SW-3 | Batas waktu total sweep 200 dtk (di luar brief) | 16 panggilan x 30 dtk melewati lease job 300 dtk | Naikkan lease untuk semua job |
+| SW-4 | 41 job sweep dead tidak di-requeue | Sweep tiap 10 menit menutup jendela yang sama; requeue hanya mengulang | Requeue manual |
