@@ -57,7 +57,8 @@ export function callerOf(req: Request, trustedHops = 1, forceSecure = false): Ca
       .filter(Boolean) ?? [];
   let ip = "unknown";
   if (trustedHops > 0) {
-    const picked = entries.length > 0 ? entries[Math.max(0, entries.length - trustedHops)] : req.headers.get("x-real-ip")?.trim();
+    const picked =
+      entries.length > 0 ? entries[Math.max(0, entries.length - trustedHops)] : req.headers.get("x-real-ip")?.trim();
     if (picked) ip = picked.slice(0, 64);
   }
   const proto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
@@ -79,7 +80,12 @@ interface Hit {
 /** Counts this attempt and refuses when the window is full. */
 async function hit(d: AuthDeps, key: string, windowSeconds: number, limit: number): Promise<void> {
   const res = await d.db.asService((q) =>
-    one<Hit>(q, "app_private.rate_hit($1, $2::timestamptz, $3, $4)", [key, d.now().toISOString(), windowSeconds, limit]),
+    one<Hit>(q, "app_private.rate_hit($1, $2::timestamptz, $3, $4)", [
+      key,
+      d.now().toISOString(),
+      windowSeconds,
+      limit,
+    ]),
   );
   if (!res.allowed) throw tooMany(res.retry_after_seconds);
 }
@@ -99,7 +105,13 @@ interface IpSlot {
   key: string | null;
   windowSeconds: number;
 }
-async function ipReserve(d: AuthDeps, scope: string, caller: Caller, windowSeconds: number, limit: number): Promise<IpSlot> {
+async function ipReserve(
+  d: AuthDeps,
+  scope: string,
+  caller: Caller,
+  windowSeconds: number,
+  limit: number,
+): Promise<IpSlot> {
   if (caller.ip === "unknown") {
     const t = d.now().getTime();
     if (t - lastUnknownIpWarning > 60_000) {
@@ -133,7 +145,9 @@ async function gateReserve(d: AuthDeps, key: string): Promise<void> {
 const gateClear = (d: AuthDeps, key: string): Promise<unknown> =>
   d.db.asService((q) => q.query("select app_private.auth_gate_clear($1)", [key]));
 const gateRefund = (d: AuthDeps, key: string): Promise<unknown> =>
-  d.db.asService((q) => q.query("select app_private.auth_gate_refund($1, $2::timestamptz)", [key, d.now().toISOString()]));
+  d.db.asService((q) =>
+    q.query("select app_private.auth_gate_refund($1, $2::timestamptz)", [key, d.now().toISOString()]),
+  );
 
 /** Refuses when the failure counter is already full, without counting this attempt. */
 async function assertFailBudget(d: AuthDeps, key: string, windowSeconds: number, limit: number): Promise<void> {
@@ -353,16 +367,31 @@ export async function activate(
   d: AuthDeps,
   input: { email: string; phone: string; password: string; deviceLabel?: string },
   caller: Caller,
+  opts: {
+    /**
+     * Asks Scalev for this buyer's paid orders when no access is stored yet (src/server/scalev/pull.ts). Returns
+     * "granted" when it created access. Only called when nothing known matches both email and phone.
+     */
+    pullOrders?: (email: string, phoneHash: string) => Promise<string>;
+  } = {},
 ): Promise<SignInOutcome> {
   const proof = await proveWithLimits(d, "act", input, caller, input.password);
   const passwordHash = await hashPassword(input.password, d.cfg.scrypt);
-  const res = await d.db.asService((q) =>
-    one<{ ok: boolean; user_id?: string; matched?: boolean }>(
-      q,
-      "app_private.activate_account($1, $2, $3, $4, $5::timestamptz)",
-      [proof.email, proof.phoneHash, passwordHash, ipHashOf(d, caller), d.now().toISOString()],
-    ),
-  );
+  const tryActivate = () =>
+    d.db.asService((q) =>
+      one<{ ok: boolean; user_id?: string; matched?: boolean }>(
+        q,
+        "app_private.activate_account($1, $2, $3, $4, $5::timestamptz)",
+        [proof.email, proof.phoneHash, passwordHash, ipHashOf(d, caller), d.now().toISOString()],
+      ),
+    );
+  let res = await tryActivate();
+  // A payment from a few minutes ago may not have reached us yet. `matched` means an order with this email and phone
+  // is already stored, so there is nothing new to fetch (the account exists, or the order is held back).
+  if ((!res.ok || !res.user_id) && !res.matched && proof.phoneHash && opts.pullOrders) {
+    const pulled = await opts.pullOrders(proof.email, proof.phoneHash).catch(() => "none");
+    if (pulled === "granted") res = await tryActivate();
+  }
   if (!res.ok || !res.user_id) return failProof(d, proof, res.matched);
   await settleProof(d, proof, "ok");
   return startSignIn(d, res.user_id, proof.email, input.deviceLabel, caller);

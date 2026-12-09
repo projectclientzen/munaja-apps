@@ -61,6 +61,7 @@ import { deleteAccount, exportData, selfDeleteEnabled } from "./account";
 import { getDashboard, getPrayerTime, getReport, getWakePlan } from "./compose";
 import { jsonResponse, readBody } from "./http";
 import { fillRegionNow } from "./prayer-fill";
+import { pullForActivation } from "./activation-pull";
 import { getSurah, listSurahs } from "./quran";
 import { route, type RouteContext } from "./route";
 
@@ -118,6 +119,7 @@ export const h = {
           c.d,
           { email: body.email, phone: body.phone, password: body.password, deviceLabel: body.device_label },
           c.caller,
+          { pullOrders: pullForActivation },
         ),
       );
     },

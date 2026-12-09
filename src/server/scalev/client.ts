@@ -75,6 +75,12 @@ export interface ScalevApi {
     cursor?: string | null;
     pageSize?: number;
   }): Promise<ScalevOrderPage>;
+  /**
+   * Orders of one store whose customer email matches `email`, newest first. Scalev's search is loose (a search for one
+   * address also returns others that share a part of it), so callers must compare the email themselves. Summaries only:
+   * a result never grants anything, the full order is read with getOrder.
+   */
+  findOrdersByEmail(opts: { storeId: string; email: string; pageSize?: number }): Promise<ScalevOrder[]>;
 }
 
 export interface ClientOptions {
@@ -153,8 +159,9 @@ function summaryFrom(o: Record<string, unknown>): ScalevOrder | null {
     netAmount: null,
     currency: null,
     customerName: null,
-    customerEmail: null,
-    customerPhone: null,
+    // Used only to pick which orders to read in full (src/server/scalev/pull.ts). Never a basis for access.
+    customerEmail: str(obj(o.customer)?.email),
+    customerPhone: str(obj(o.customer)?.phone),
     addressEmail: null,
     addressPhone: null,
     orderlines: [],
@@ -237,6 +244,18 @@ export class ScalevClient implements ScalevApi {
     const page = parseOrderPage(await this.request(`/v3/orders?${q.toString()}`));
     if (!page) throw new ScalevApiError("bad_response", "Response is not an order list we can read", 200);
     return page;
+  }
+
+  async findOrdersByEmail(opts: { storeId: string; email: string; pageSize?: number }): Promise<ScalevOrder[]> {
+    const q = new URLSearchParams({
+      store_id: opts.storeId,
+      search: opts.email,
+      search_field: "customer_email",
+      page_size: String(opts.pageSize ?? 10),
+    });
+    const page = parseOrderPage(await this.request(`/v3/orders?${q.toString()}`));
+    if (!page) throw new ScalevApiError("bad_response", "Response is not an order list we can read", 200);
+    return page.orders;
   }
 
   private async request(path: string): Promise<unknown> {

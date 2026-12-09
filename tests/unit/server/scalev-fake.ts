@@ -32,6 +32,8 @@ export class FakeScalev {
   private readonly orders = new Map<string, Reply[]>();
   /** Per payment_status: pages by cursor ("" = first page). */
   private readonly lists = new Map<string, Map<string, Reply>>();
+  /** Per search text of `search_field=customer_email`. */
+  private readonly searches = new Map<string, Reply>();
   /** Reply for any request that has none scripted. */
   fallback: Reply = { status: 404, body: { code: 404, status: "error" } };
 
@@ -52,6 +54,7 @@ export class FakeScalev {
     this.seen.length = 0;
     this.orders.clear();
     this.lists.clear();
+    this.searches.clear();
   }
 
   /** Script the replies for GET /v3/orders/:id. */
@@ -64,6 +67,11 @@ export class FakeScalev {
     const m = this.lists.get(paymentStatus) ?? new Map<string, Reply>();
     m.set(cursor, reply);
     this.lists.set(paymentStatus, m);
+  }
+
+  /** Script GET /v3/orders?search=<text>&search_field=customer_email. Unscripted searches find nothing. */
+  onSearch(text: string, reply: Reply): void {
+    this.searches.set(text.toLowerCase(), reply);
   }
 
   count(pathPrefix: string): number {
@@ -83,6 +91,11 @@ export class FakeScalev {
     if (one) {
       const queue = this.orders.get(decodeURIComponent(one[1]!).toLowerCase());
       if (queue && queue.length > 0) reply = queue.length > 1 ? queue.shift()! : queue[0]!;
+    } else if (url.pathname === "/v3/orders" && url.searchParams.get("search_field") === "customer_email") {
+      reply = this.searches.get((url.searchParams.get("search") ?? "").toLowerCase()) ?? {
+        status: 200,
+        body: { code: 200, status: "success", data: [], has_next: false },
+      };
     } else if (url.pathname === "/v3/orders") {
       const page = this.lists
         .get(url.searchParams.get("payment_status") ?? "")

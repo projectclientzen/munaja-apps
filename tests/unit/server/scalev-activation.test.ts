@@ -50,7 +50,11 @@ function services() {
   const config = loadScalevConfig(scalevEnv({ SCALEV_API_BASE: fake.url }));
   const svc = makeServices(env.db, {
     now: () => env.now(),
-    scalev: { config, client: new ScalevClient({ baseUrl: fake.url, apiKey: config.apiKey! }), pepper: env.cfg.phoneKey },
+    scalev: {
+      config,
+      client: new ScalevClient({ baseUrl: fake.url, apiKey: config.apiKey! }),
+      pepper: env.cfg.phoneKey,
+    },
   });
   setServicesForTests(svc);
   return svc;
@@ -183,6 +187,142 @@ describe("a paid Scalev order to a working account", () => {
     expect((await b.auth().getSession()).authenticated).toBe(true);
     expect((await env.browser().auth().login(EMAIL, PASSWORD, "Laptop")).status).toBe("ok");
     expect(await env.db.exec("select status from public.access_entitlements")).toEqual([{ status: "active" }]);
+  });
+});
+
+/** A list item as the live search returns it: a summary, no payment status or order lines. */
+const summary = (over: Record<string, unknown> = {}) => ({
+  id: ORDER_ID,
+  order_id: "ORD-DEMO-0001",
+  status: "confirmed",
+  customer: { email: "Pembeli.Demo@Example.test", phone: "0812-3456-0001" },
+  ...over,
+});
+const found = (...items: unknown[]) => ({
+  body: { code: 200, status: "success", data: items, has_next: false },
+});
+const searches = () =>
+  fake.seen.filter((r) => r.path === "/v3/orders" && r.query.get("search_field") === "customer_email");
+const orderReads = () => fake.count(`/v3/orders/${ORDER_ID}`);
+
+describe("activation before the webhook arrives (look-up in Scalev)", () => {
+  it("a paid order not yet delivered by webhook is read from Scalev and activates on the first try", async () => {
+    services();
+    fake.onSearch(EMAIL, found(summary()));
+    fake.onOrder(ORDER_ID, { body: fixture("order-paid.json") });
+    expect(await env.db.exec("select 1 from public.access_entitlements")).toHaveLength(0);
+
+    const b = env.browser();
+    const res = await b.json("/auth/activate", "POST", {
+      email: " Pembeli.Demo@Example.test",
+      phone: "+62 812 3456 0001",
+      password: PASSWORD,
+      device_label: "HP baru",
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ status: "ok", access: { access_status: "active" } });
+    expect(searches()[0]?.query.get("search")).toBe(EMAIL);
+    expect(orderReads()).toBe(1);
+    const uid = await env.userId(EMAIL);
+    expect(await env.db.exec("select user_id::text as u, status from public.access_entitlements")).toEqual([
+      { u: uid, status: "active" },
+    ]);
+
+    // The webhook that comes later changes nothing.
+    const svc = services();
+    await postWebhook(envelope("payment.received", "evt-late", { id: ORDER_ID, payment_status: "paid" }));
+    const r = await work(svc);
+    expect(r.failed + r.dead).toBe(0);
+    expect(await env.db.exec("select count(*)::int as n from public.access_entitlements")).toEqual([{ n: 1 }]);
+  });
+
+  it("the full order decides, not the list: an unpaid or foreign order found by search gives nothing", async () => {
+    services();
+    for (const file of ["order-unpaid.json", "order-foreign-variant.json", "order-spam.json"]) {
+      await env.db.exec("with g as (delete from public.auth_fail_state) delete from public.rate_limits");
+      fake.reset();
+      fake.onSearch(EMAIL, found(summary()));
+      fake.onOrder(ORDER_ID, { body: fixture(file) });
+      expect((await activate(EMAIL, "081234560001")).status, file).toBe(400);
+      expect(orderReads(), file).toBe(1);
+    }
+    expect(await env.db.exec("select 1 from public.access_entitlements")).toHaveLength(0);
+    expect(await env.db.exec("select 1 from public.auth_credentials")).toHaveLength(0);
+  });
+
+  it("a wrong phone never reads the order, so the answer does not depend on what Scalev holds", async () => {
+    services();
+    fake.onSearch(EMAIL, found(summary()));
+    fake.onOrder(ORDER_ID, { body: fixture("order-paid.json") });
+    expect((await activate(EMAIL, "081299990000")).status).toBe(400);
+    expect(searches()).toHaveLength(1);
+    expect(orderReads()).toBe(0);
+    expect(await env.db.exec("select 1 from public.access_entitlements")).toHaveLength(0);
+  });
+
+  it("loose search hits for another email and canceled orders are skipped without a read", async () => {
+    services();
+    fake.onSearch(
+      EMAIL,
+      found(
+        summary({ customer: { email: "lain.pembeli.demo@example.test", phone: "0812-3456-0001" } }),
+        summary({ id: "0192f3a0-7b1c-7d2e-8a41-5c6d7e8f9a02", status: "canceled" }),
+      ),
+    );
+    fake.onOrder(ORDER_ID, { body: fixture("order-paid.json") });
+    expect((await activate(EMAIL, "081234560001")).status).toBe(400);
+    expect(fake.seen.filter((r) => /^\/v3\/orders\/./.test(r.path))).toHaveLength(0);
+  });
+
+  it("an order already stored is not fetched again", async () => {
+    const svc = services();
+    fake.onOrder(ORDER_ID, { body: fixture("order-paid.json") });
+    await postWebhook(envelope("payment.received", "evt-st", { id: ORDER_ID, payment_status: "paid" }));
+    await work(svc);
+    const b = env.browser();
+    expect(
+      (await b.json("/auth/activate", "POST", { email: EMAIL, phone: "081234560001", password: PASSWORD })).status,
+    ).toBe(200);
+    fake.reset();
+    fake.onSearch(EMAIL, found(summary()));
+    await env.db.exec("with g as (delete from public.auth_fail_state) delete from public.rate_limits");
+    // The account exists: the stored order matches, so no look-up at all.
+    expect((await activate(EMAIL, "081234560001")).status).toBe(400);
+    expect(searches()).toHaveLength(0);
+    expect(orderReads()).toBe(0);
+  });
+
+  it("at most 3 look-ups per email in 10 minutes", async () => {
+    services();
+    for (let i = 0; i < 6; i++) {
+      // Keep the activation limits out of the way; only the look-up limit is under test.
+      await env.db.exec(
+        "with g as (delete from public.auth_fail_state) delete from public.rate_limits where key not like 'scalevpull:%'",
+      );
+      expect((await activate(EMAIL, "081234560001")).status).toBe(400);
+    }
+    expect(searches()).toHaveLength(3);
+  });
+
+  it("Scalev down or slow: the buyer gets the usual answer, nothing is granted", async () => {
+    services();
+    fake.onSearch(EMAIL, { status: 500, body: { code: 500 } });
+    expect((await activate(EMAIL, "081234560001")).status).toBe(400);
+    expect(await env.db.exec("select 1 from public.access_entitlements")).toHaveLength(0);
+  });
+
+  it("logs of the look-up hold no email or phone", async () => {
+    const svc = services();
+    const lines: string[] = [];
+    svc.log = (event, data) => lines.push(JSON.stringify({ event, data }));
+    fake.onSearch(EMAIL, found(summary()));
+    fake.onOrder(ORDER_ID, { body: fixture("order-paid.json") });
+    expect((await activate(EMAIL, "081234560001")).status).toBe(200);
+    expect(lines.some((l) => l.includes("scalev_pull_done"))).toBe(true);
+    for (const l of lines) {
+      expect(l.toLowerCase()).not.toContain("example.test");
+      expect(l).not.toMatch(/812.?3456/);
+    }
   });
 });
 

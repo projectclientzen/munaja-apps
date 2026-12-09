@@ -247,3 +247,11 @@ Branch `claude/u1b-quran-reports-settings`, basis `main` @ `0e5cfd2`. Detail dan
 - Gerbang: typecheck 0, lint 0, unit + db 1634 lulus + 3 skip (89 file). E2E tidak dijalankan di sesi ini.
 - Deploy: tanpa migration. `git pull`, build, restart `munaja-web` dan `munaja-worker`. Web butuh `PRAYER_PROVIDER=equran` di env yang sama dengan worker (sudah, satu file `/etc/munaja/munaja.env`).
 - Untuk pembeli yang sudah macet: buka app lagi, pilih kota ulang (atau tekan "Coba lagi").
+
+## Aktivasi tanpa menunggu webhook (branch `claude/dreamy-mendel-a1cvcl`, 2026-12-09)
+- Temuan saat uji akun dummy: webhook Scalev baru sampai 1 sampai 3,5 menit setelah bayar. Pembeli yang langsung aktivasi mendapat "Data tidak cocok atau akun sudah aktif" walau email + HP benar.
+- Dikerjakan: `src/server/scalev/pull.ts` + `ScalevApi.findOrdersByEmail`. Saat aktivasi gagal dan tidak ada order tersimpan yang cocok, server mencari order di Scalev, membaca order lengkap, memutuskan dengan `evaluateOrder` + `scalev_apply_order` (sama dengan worker), lalu mengulang aktivasi. Keputusan PULL-1..5.
+- Test baru (8) di `scalev-activation.test.ts`: aktivasi langsung sebelum webhook, order belum lunas/varian asing/spam tetap ditolak, HP salah tidak membaca order, hasil pencarian email lain dan order batal dilewati, order tersimpan tidak dicari ulang, batas 3 per 10 menit, Scalev error = jawaban biasa, log tanpa email/HP.
+- Gerbang: typecheck 0, lint 0, unit + db 1642 lulus + 3 skip (89 file). E2E tidak dijalankan.
+- Deploy: tanpa migration. `git pull`, `pnpm build`, restart `munaja-app` (web). Worker tidak berubah tapi aman di-restart.
+- Sisa / perlu dicek setelah deploy: pencarian `search_field=customer_email` belum diuji di API nyata dari kode ini (sudah dicoba lewat MCP Scalev: bentuk respons sama, pencarian longgar). Sweep Scalev masih mati (timeout 10 dtk), terpisah dari fitur ini.
