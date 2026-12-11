@@ -1,63 +1,48 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import { useAuth } from "@/components/providers/auth-provider";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import type { DeviceLimitResponse } from "@/data";
-import { isPlausibleEmail, normalizePhone, checkPassword, PASSWORD_PROBLEM_MESSAGE } from "@/domain/auth";
+import { isPlausibleEmail, normalizePhone } from "@/domain/auth";
 import { describeDevice } from "@/lib/device-label";
 import { authErrorText, isCode } from "./auth-errors";
 import { AuthLink, CsLink } from "./auth-links";
 import { fieldClass } from "./auth-shell";
 import { DeviceLimitPanel } from "./device-limit-panel";
-import { PasswordField } from "./password-field";
 import { seedUserData } from "./seed-user";
 
-type Step = "identity" | "password" | "done";
-
-const PASSWORD_HINT = "Minimal 10 karakter. Kalimat panjang lebih kuat daripada kata yang sulit diingat.";
-
 /**
- * Account activation. Two steps on one page, but the server gets email, phone and password in ONE request, so there is
- * no answer in between that says whether the email and phone match (no oracle).
+ * Account activation (DECISIONS ACT-NP): email + phone of the paid order, one request, straight into the app. The
+ * password is made later from inside the app. While it does not exist, the same email + phone here signs in again.
  */
 export function ActivateForm() {
   const { auth, refresh } = useAuth();
   const router = useRouter();
-  const [step, setStep] = React.useState<Step>("identity");
   const [email, setEmail] = React.useState("");
   const [phone, setPhone] = React.useState("");
-  const [password, setPassword] = React.useState("");
-  const [confirm, setConfirm] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const [failed, setFailed] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [limit, setLimit] = React.useState<DeviceLimitResponse | null>(null);
-  const heading = React.useRef<HTMLHeadingElement>(null);
+  const alertRef = React.useRef<HTMLDivElement>(null);
 
-  // A new step replaces the content: move focus to its heading so a screen reader announces it.
-  React.useEffect(() => heading.current?.focus(), [step]);
-
-  const problem = password === "" ? null : checkPassword(password, { email, phone });
-  const mismatch = confirm !== "" && confirm !== password;
-
-  function next(e: React.FormEvent) {
-    e.preventDefault();
-    if (!isPlausibleEmail(email)) return setError("Format email belum benar.");
-    if (!normalizePhone(phone)) return setError("Nomor HP belum benar. Contoh: 0812 3456 7890.");
-    setError(null);
-    setFailed(false);
-    setStep("password");
-  }
+  React.useEffect(() => {
+    if (failed) alertRef.current?.focus();
+  }, [failed]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!auth || busy || problem || mismatch || password === "") return;
+    if (!auth || busy) return;
+    if (!isPlausibleEmail(email)) return setError("Format email belum benar.");
+    if (!normalizePhone(phone)) return setError("Nomor HP belum benar. Contoh: 0812 3456 7890.");
     setBusy(true);
     setError(null);
+    setFailed(false);
     try {
-      const res = await auth.activate({ email, phone, password, deviceLabel: describeDevice() });
+      const res = await auth.activate({ email, phone, deviceLabel: describeDevice() });
       if (res.status === "device_limit") {
         setLimit(res);
         setBusy(false);
@@ -65,110 +50,43 @@ export function ActivateForm() {
       }
       await seedUserData(res);
       await refresh();
-      setPassword("");
-      setConfirm("");
-      setStep("done");
+      router.replace("/dashboard");
     } catch (err) {
       setError(authErrorText(err));
       setFailed(isCode(err, "ACTIVATION_FAILED"));
-      // Wrong data goes back to the first step so the user can fix it. A weak password stays here.
-      if (isCode(err, "ACTIVATION_FAILED")) setStep("identity");
       setBusy(false);
     }
   }
 
   if (limit) return <DeviceLimitPanel limit={limit} />;
 
-  if (step === "done") {
-    return (
-      <div className="flex flex-col gap-5">
-        <div className="flex flex-col gap-1">
-          <h1 ref={heading} tabIndex={-1} className="text-page-title font-bold">
-            Akun aktif
-          </h1>
-          <p className="text-text-muted">Akun aktif untuk</p>
-          <p data-testid="activated-email" className="break-all font-semibold">
-            {email.trim().toLowerCase()}
-          </p>
-          <p className="text-text-muted">
-            Kalau bukan kamu yang membuat akun ini, hubungi CS sekarang. Gunakan password barumu untuk masuk di
-            perangkat lain.
-          </p>
-        </div>
-        <Button size="lg" block onClick={() => router.replace("/dashboard")}>
-          Lanjut ke aplikasi
-        </Button>
-        <CsLink />
-      </div>
-    );
-  }
-
-  if (step === "password") {
-    return (
-      <form onSubmit={submit} className="flex flex-col gap-5" noValidate>
-        <div className="flex flex-col gap-1">
-          <h1 ref={heading} tabIndex={-1} className="text-page-title font-bold">
-            Buat password
-          </h1>
-          <p className="text-text-muted">Untuk akun</p>
-          <p className="break-all">{email.trim().toLowerCase()}</p>
-        </div>
-        <PasswordField
-          id="act-password"
-          label="Password baru"
-          value={password}
-          onChange={setPassword}
-          autoComplete="new-password"
-          hint={PASSWORD_HINT}
-          error={problem ? PASSWORD_PROBLEM_MESSAGE[problem] : null}
-        />
-        <PasswordField
-          id="act-confirm"
-          label="Ulangi password"
-          value={confirm}
-          onChange={setConfirm}
-          autoComplete="new-password"
-          error={mismatch ? "Password belum sama." : null}
-        />
-        {error ? (
-          <p role="alert" className="rounded-[var(--radius-control)] bg-error-soft p-3 text-error">
-            {error}
-          </p>
-        ) : null}
-        <Button
-          type="submit"
-          size="lg"
-          block
-          loading={busy}
-          disabled={!auth || password === "" || confirm === "" || Boolean(problem) || mismatch}
-        >
-          Aktifkan akun
-        </Button>
-        <button
-          type="button"
-          onClick={() => setStep("identity")}
-          className="min-h-11 self-start rounded-[var(--radius-control)] px-2 font-semibold underline"
-        >
-          Ganti email atau nomor HP
-        </button>
-      </form>
-    );
-  }
-
   return (
-    <form onSubmit={next} className="flex flex-col gap-5" noValidate>
+    <form onSubmit={submit} className="flex flex-col gap-5" noValidate>
       <div className="flex flex-col gap-1">
-        <h1 ref={heading} tabIndex={-1} className="text-page-title font-bold">
-          Aktivasi akun
-        </h1>
+        <h1 className="text-page-title font-bold">Aktivasi akun</h1>
         <p className="text-text-muted">
-          Pakai email dan nomor HP yang sama dengan saat order di Scalev. Setelah itu kamu membuat password sendiri.
+          Pakai email dan nomor HP yang sama dengan saat order. Kamu langsung masuk. Password bisa dibuat nanti di
+          dalam aplikasi.
         </p>
       </div>
       {failed && error ? (
-        <div role="alert" className="flex flex-col gap-1 rounded-[var(--radius-control)] bg-error-soft p-3 text-error">
-          <p>{error}</p>
-          <p className="text-text">Pembayaran baru masuk? Tunggu beberapa menit, lalu coba lagi.</p>
+        <div
+          ref={alertRef}
+          tabIndex={-1}
+          role="alert"
+          className="flex flex-col gap-3 rounded-[var(--radius-control)] bg-error-soft p-3"
+        >
+          <p className="text-error">{error}</p>
+          <p>Sudah pernah membuat password? Masuk dengan password, atau atur ulang kalau lupa.</p>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Link href="/login" className={buttonVariants({ size: "lg" })}>
+              Masuk
+            </Link>
+            <Link href="/forgot-password" className={buttonVariants({ size: "lg", variant: "secondary" })}>
+              Lupa password
+            </Link>
+          </div>
+          <CsLink />
         </div>
       ) : null}
       <div className="flex flex-col gap-2">
@@ -213,14 +131,16 @@ export function ActivateForm() {
           {error}
         </p>
       ) : null}
-      <Button type="submit" size="lg" block disabled={!auth || email.trim() === "" || phone.trim() === ""}>
-        Lanjut
+      <Button
+        type="submit"
+        size="lg"
+        block
+        loading={busy}
+        disabled={!auth || email.trim() === "" || phone.trim() === ""}
+      >
+        Aktifkan dan masuk
       </Button>
-      <div className="flex flex-col">
-        <AuthLink href="/login">Sudah punya akun? Masuk</AuthLink>
-        {failed ? <AuthLink href="/forgot-password">Lupa password?</AuthLink> : null}
-        {failed ? <CsLink /> : null}
-      </div>
+      <AuthLink href="/login">Sudah punya password? Masuk</AuthLink>
     </form>
   );
 }

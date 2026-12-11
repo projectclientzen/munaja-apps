@@ -88,9 +88,6 @@ test.describe("@u1a-shots", () => {
         await signIn(p3, DEMO_EMAIL);
         await expect(p3).toHaveURL(/\/onboarding$/);
         await settle(p3);
-        await shot(p3, "onb-welcome");
-        await p3.getByRole("button", { name: "Mulai", exact: true }).click();
-        await settle(p3);
         await shot(p3, "onb-region");
         await p3.getByRole("radio", { name: /Jakarta/ }).check();
         await p3.getByRole("button", { name: "Lanjut" }).click();

@@ -1,6 +1,6 @@
 "use client";
 
-import { BellRing, MapPinned, Smartphone, type LucideIcon } from "lucide-react";
+import { BellRing, KeyRound, MapPinned, Smartphone, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { EnableReminders } from "@/components/notifications/enable-reminders";
 import { InstallGuide } from "@/components/pwa/install-guide";
@@ -22,6 +22,27 @@ const COPY: Record<Dashboard["setup_cards"][number]["key"], { icon: LucideIcon; 
     text: "Buka lebih cepat dan tetap bisa dipakai saat sinyal lemah.",
   },
 };
+
+/**
+ * Shown on every visit while the account has no password (DECISIONS ACT-NP). Without one the buyer can only enter
+ * with email + phone, which is easy to lose track of when the browser forgets the session.
+ */
+export function PasswordReminder() {
+  return (
+    <Card as="div" className="flex flex-col gap-2 border-2 border-primary bg-primary-soft/40" data-testid="password-reminder">
+      <div className="flex items-center gap-2">
+        <KeyRound aria-hidden className="size-6 shrink-0" strokeWidth={1.75} />
+        <p className="font-semibold">Buat password untuk akunmu</p>
+      </div>
+      <p className="text-text-muted">
+        Satu menit saja. Dengan password, kamu bisa masuk lagi kapan pun, juga dari HP atau browser lain.
+      </p>
+      <Button asChild className="self-start">
+        <Link href="/settings/account#password">Buat password</Link>
+      </Button>
+    </Card>
+  );
+}
 
 /** Section I: setup steps that are not done yet. */
 export function SetupCards({ cards }: { cards: Dashboard["setup_cards"] }) {

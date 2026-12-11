@@ -272,3 +272,17 @@ Branch `claude/u1b-quran-reports-settings`, basis `main` @ `0e5cfd2`. Detail dan
 - Gerbang: typecheck 0, lint 0, test 1648 lulus + 3 skip (89 file), test:db 374 lulus (18 file). E2E tidak dijalankan.
 - Deploy: tanpa migration. Build + restart `munaja-worker` (sweep) dan `munaja-app` (timeout client juga dipakai web).
 - Sisa: verifikasi di production dengan query di laporan sesi.
+
+## Aktivasi tanpa password (branch `claude/dreamy-mendel-a1cvcl`, 2026-12-11)
+- Latar: pembeli yang sudah aktivasi kembali ke halaman Aktivasi (sesi hilang saat pindah dari browser WA/IG ke Chrome), lalu kena "Data tidak cocok atau akun sudah aktif". Owner memilih opsi A: aktivasi tanpa password, password dibuat di app, email + HP boleh dipakai masuk lagi selama belum ada password (tanpa batas waktu).
+- Dikerjakan:
+  - Migration `20261211010000_activation_without_password.sql`: `activate_account` menerima password null dan membuka sesi lagi untuk akun pembeli tanpa password; `password_set_first`; `reset_password_self` membuat password bila belum ada; `get_access.has_password`; jenis event `signed_in_order_proof` dan `password_set`.
+  - Server: `activate()` dan `proveWithLimits` tanpa password wajib; `changePassword` tanpa password lama untuk akun tanpa password (perangkat lain tidak dikeluarkan).
+  - UI: `/activate` satu langkah, error dengan tombol Masuk + Lupa password; link di `/login` "Baru beli atau belum buat password? Masuk pakai email + nomor HP"; kartu "Buat password" di beranda; form password pertama di `/settings/account`; onboarding tanpa layar sambutan dan tombol "Mulai perjalanan" tidak menunggu jadwal.
+  - Mode demo ikut (akun demo tanpa password, `has_password` dibaca dari state auth demo).
+  - CLAUDE.md, DECISIONS ACT-NP-1..9, STATUS.
+- Nomor CS: Hermes sudah memasang `NEXT_PUBLIC_CS_WHATSAPP=6282228717517` dan build ulang (11 Des 09:06 WIB), terverifikasi di `/help` dan `/settings/account`.
+- Gerbang: typecheck 0, lint 0, test 1660 lulus + 3 skip (89 file), test:db 381 lulus (18 file), e2e mode demo 362 lulus + 46 skip, 0 gagal (`--trace off`).
+- Deploy: ADA migration. Urutan: `git pull`, jalankan migration ke Postgres VPS, `pnpm install --frozen-lockfile`, `pnpm build`, restart `munaja-app` (worker tidak berubah).
+- Test live (`*.live.ts`) disesuaikan tapi tidak dijalankan di sini.
+- Pertanyaan owner: kota tanpa koordinat GPS (15 wilayah, mis. Kota Pontianak, Kab. Ciamis) tetap pilih manual dari daftar. Mau dilengkapi koordinatnya dari sumber terverifikasi?

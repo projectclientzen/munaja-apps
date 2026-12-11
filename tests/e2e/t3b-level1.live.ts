@@ -9,12 +9,14 @@ async function activateUi(page: Page, email: string) {
   await page.goto("/activate");
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Nomor HP").fill(livePhone(email));
-  await page.getByRole("button", { name: "Lanjut" }).click();
-  await page.getByLabel("Password baru", { exact: true }).fill(LIVE_PASSWORD);
-  await page.getByLabel("Ulangi password", { exact: true }).fill(LIVE_PASSWORD);
-  await page.getByRole("button", { name: "Aktifkan akun" }).click();
-  await expect(page.getByTestId("activated-email")).toHaveText(email);
-  await page.getByRole("button", { name: "Lanjut ke aplikasi" }).click();
+  await page.getByRole("button", { name: "Aktifkan dan masuk" }).click();
+  await expect(page).toHaveURL(/\/onboarding$/);
+  // Activation makes no password (DECISIONS ACT-NP). The later logins in these tests need one: set the first one.
+  const res = await page.request.post("/api/v1/me/password", {
+    data: { new_password: LIVE_PASSWORD },
+    headers: { origin: new URL(page.url()).origin },
+  });
+  expect(res.ok()).toBe(true);
 }
 
 /** Later sign-in of an account that exists: email + password on /login. */
@@ -29,9 +31,8 @@ test("live: the real login, onboarding and a Level 1 night, saved on the server"
   const email = mail("live", info.project.name);
   await activateUi(page, email);
 
-  // onboarding: welcome, region, confirm
+  // onboarding: region, confirm
   await expect(page).toHaveURL(/\/onboarding$/);
-  await page.getByRole("button", { name: "Mulai", exact: true }).click();
   // 520 regions now: the list is searched, not scrolled (T9 C).
   await page.getByLabel("Cari wilayah").fill("Jakarta (contoh)");
   await page.getByRole("radio", { name: /Jakarta \(contoh\)/ }).check();
@@ -135,7 +136,6 @@ test("live: logout removes the session and the local copy, and the app pages clo
   const email = mail("live-logout", info.project.name);
   await activateUi(page, email);
   await expect(page).toHaveURL(/\/onboarding$/);
-  await page.getByRole("button", { name: "Mulai", exact: true }).click();
   // 520 regions now: the list is searched, not scrolled (T9 C).
   await page.getByLabel("Cari wilayah").fill("Jakarta (contoh)");
   await page.getByRole("radio", { name: /Jakarta \(contoh\)/ }).check();
@@ -171,7 +171,6 @@ test("live: an email whose purchase is not verified yet waits on its own screen"
 // Regression guard for the live-mode reload loop fixed in session-view.tsx (onChanged calls reload(), not bump()).
 test("live: a checklist tick is saved on the server and survives a reload", async ({ page }, info) => {
   await activateUi(page, mail("live-tick", info.project.name));
-  await page.getByRole("button", { name: "Mulai", exact: true }).click();
   // 520 regions now: the list is searched, not scrolled (T9 C).
   await page.getByLabel("Cari wilayah").fill("Jakarta (contoh)");
   await page.getByRole("radio", { name: /Jakarta \(contoh\)/ }).check();

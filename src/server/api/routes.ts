@@ -117,7 +117,7 @@ export const h = {
         c,
         await activate(
           c.d,
-          { email: body.email, phone: body.phone, password: body.password, deviceLabel: body.device_label },
+          { email: body.email, phone: body.phone, password: body.password ?? null, deviceLabel: body.device_label },
           c.caller,
           { pullOrders: pullForActivation },
         ),

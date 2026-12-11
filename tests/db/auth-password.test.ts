@@ -74,6 +74,7 @@ describe("X4 schema: email + password, activation, admin reset links", () => {
         "select app_private.reset_password_self('a@b.test', 'h', 'x', 'ip', now())",
         "select app_private.password_token_consume('t', 'x', 'ip', now())",
         "select app_private.credential_for_login('a@b.test')",
+        "select app_private.password_set_first('00000000-0000-4000-8000-000000000001', 'x', 'ip', now())",
       ];
       for (const sql of calls) {
         const r = await as(pg, "authenticated", "00000000-0000-4000-8000-000000000001", () => attempt(pg, sql));
@@ -145,7 +146,6 @@ describe("X4 schema: email + password, activation, admin reset links", () => {
       const results = [
         await activate("d2@ngajigaes.test", "b".repeat(64)),
         await activate("d2@ngajigaes.test", null),
-        await activate("d2@ngajigaes.test", PHONE_HASH, null),
         await activate("nobody@ngajigaes.test"),
         await activate("d2-nophone@ngajigaes.test"),
         await activate("d2-unpaid@ngajigaes.test"),
@@ -184,6 +184,84 @@ describe("X4 schema: email + password, activation, admin reset links", () => {
       expect(r.ok).toBe(true);
       const linked = await rows<{ user_id: string | null }>(pg, "select user_id from public.access_entitlements where email_normalized = 'd5@ngajigaes.test' order by purchase_order_id = $1::uuid", [other]);
       expect(linked.filter((x) => x.user_id !== null)).toHaveLength(1);
+    });
+  });
+
+  describe("activation without a password (DECISIONS ACT-NP)", () => {
+    const access = async (uid: string) =>
+      (await rows<{ a: { has_password: boolean } }>(pg, "select app_private.get_access($1::uuid, $2::timestamptz) as a", [uid, NOW]))[0]!.a;
+    const credCount = async (uid: string) =>
+      (await rows(pg, "select 1 from public.auth_credentials where user_id = $1::uuid", [uid])).length;
+    const setFirst = async (uid: string) =>
+      (await rows<{ r: boolean }>(pg, "select app_private.password_set_first($1::uuid, $2, 'ip', $3::timestamptz) as r", [uid, PW_HASH, NOW]))[0]!.r;
+
+    it("creates the account with no credentials, and access says it has no password", async () => {
+      await order("np1@ngajigaes.test");
+      const r = await activate("np1@ngajigaes.test", PHONE_HASH, null);
+      expect(r).toMatchObject({ ok: true, returning: false });
+      expect(await credCount(r.user_id!)).toBe(0);
+      expect(await access(r.user_id!)).toMatchObject({ access_status: "active", has_password: false });
+    });
+
+    it("the same email + phone signs in again while there is no password, and it is logged", async () => {
+      await order("np2@ngajigaes.test");
+      const first = await activate("np2@ngajigaes.test", PHONE_HASH, null);
+      const again = await activate("np2@ngajigaes.test", PHONE_HASH, null);
+      expect(again).toMatchObject({ ok: true, user_id: first.user_id, returning: true });
+      expect(await rows(pg, "select 1 from auth.users where email = 'np2@ngajigaes.test'")).toHaveLength(1);
+      expect(
+        await rows(pg, "select 1 from public.auth_events where user_id = $1::uuid and kind = 'signed_in_order_proof'", [first.user_id]),
+      ).toHaveLength(1);
+    });
+
+    it("a wrong phone, or a password in the request, does not sign in to an existing account", async () => {
+      await order("np3@ngajigaes.test");
+      await activate("np3@ngajigaes.test", PHONE_HASH, null);
+      expect(await activate("np3@ngajigaes.test", "c".repeat(64), null)).toMatchObject({ ok: false });
+      expect(await activate("np3@ngajigaes.test", PHONE_HASH, PW_HASH)).toMatchObject({ ok: false, matched: true });
+    });
+
+    it("once a password exists, email + phone no longer signs in", async () => {
+      await order("np4@ngajigaes.test");
+      const r = await activate("np4@ngajigaes.test", PHONE_HASH, null);
+      expect(await setFirst(r.user_id!)).toBe(true);
+      expect(await access(r.user_id!)).toMatchObject({ has_password: true });
+      expect(await rows(pg, "select 1 from public.auth_events where user_id = $1::uuid and kind = 'password_set'", [r.user_id])).toHaveLength(1);
+      expect(await activate("np4@ngajigaes.test", PHONE_HASH, null)).toMatchObject({ ok: false, matched: true });
+      // A second first-password call is refused: changing an existing one needs the old password.
+      expect(await setFirst(r.user_id!)).toBe(false);
+    });
+
+    it("an account with a role never signs in with email + phone", async () => {
+      await order("np5@ngajigaes.test");
+      const r = await activate("np5@ngajigaes.test", PHONE_HASH, null);
+      await pg.query("insert into public.user_roles (user_id, role) values ($1::uuid, 'support_admin')", [r.user_id]);
+      expect(await activate("np5@ngajigaes.test", PHONE_HASH, null)).toMatchObject({ ok: false });
+    });
+
+    it("a blocked or unverified order does not sign in again", async () => {
+      await order("np6@ngajigaes.test");
+      const r = await activate("np6@ngajigaes.test", PHONE_HASH, null);
+      await pg.query("update public.purchase_orders set activation_blocked = true where customer_email_normalized = 'np6@ngajigaes.test'");
+      expect(await activate("np6@ngajigaes.test", PHONE_HASH, null)).toMatchObject({ ok: false });
+      await pg.query("update public.purchase_orders set activation_blocked = false, verified_via = null where customer_email_normalized = 'np6@ngajigaes.test'");
+      expect(await activate("np6@ngajigaes.test", PHONE_HASH, null)).toMatchObject({ ok: false });
+      expect(await credCount(r.user_id!)).toBe(0);
+    });
+
+    it("the buyer's own reset creates the first password for an account that has none", async () => {
+      await order("np7@ngajigaes.test");
+      const r = await activate("np7@ngajigaes.test", PHONE_HASH, null);
+      const res = (
+        await rows<{ r: { ok: boolean } }>(pg, "select app_private.reset_password_self($1, $2, $3, 'ip', $4::timestamptz) as r", [
+          "np7@ngajigaes.test",
+          PHONE_HASH,
+          PW_HASH,
+          NOW,
+        ])
+      )[0]!.r;
+      expect(res).toMatchObject({ ok: true });
+      expect(await credCount(r.user_id!)).toBe(1);
     });
   });
 

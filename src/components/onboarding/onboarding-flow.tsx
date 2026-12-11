@@ -11,8 +11,8 @@ import { formatClock, formatDateLong, tzLabel } from "@/lib/format-id";
 import { cn } from "@/lib/cn";
 import { requestPersistentStorage } from "@/offline";
 
-type Step = "welcome" | "region" | "confirm";
-const STEPS: Step[] = ["welcome", "region", "confirm"];
+type Step = "region" | "confirm";
+const STEPS: Step[] = ["region", "confirm"];
 /** While the schedule of a new city is being prepared: ask again every 20 s, 4 times (the worker ticks every 15 s). */
 const AUTO_RETRY_MS = 20_000;
 const AUTO_RETRIES = 4;
@@ -75,12 +75,15 @@ function RegionPicker({ regions, value, onChange }: { regions: Region[]; value: 
   );
 }
 
-/** Minimum path (PRD §6.2): welcome, region or manual schedule, confirm Fajr. Everything else is a card on the dashboard. */
+/**
+ * Minimum path (PRD §6.2): region, then a look at Fajr. Everything else is a card on the dashboard. A schedule that is
+ * still being prepared never blocks the user (DECISIONS ACT-NP): the dashboard shows it once it is ready.
+ */
 export function OnboardingFlow() {
   const { layer } = useData();
   const router = useRouter();
   const regions = useLoad((l) => l.prayer.listRegions());
-  const [step, setStep] = React.useState<Step>("welcome");
+  const [step, setStep] = React.useState<Step>("region");
   const [regionId, setRegionId] = React.useState("");
   const [locating, setLocating] = React.useState(false);
   const [found, setFound] = React.useState<Extract<AutoLocateResult, { kind: "found" }> | null>(null);
@@ -182,28 +185,13 @@ export function OnboardingFlow() {
         </p>
       </div>
 
-      {step === "welcome" ? (
-        <>
-          <div className="flex flex-col gap-2">
-            <h1 className="text-page-title font-bold">Selamat datang</h1>
-            <p className="text-text-muted">
-              Dua langkah singkat: tentukan wilayah, lalu cek jadwal Subuh. Pengingat dan panduan pasang aplikasi bisa
-              diatur belakangan dari beranda.
-            </p>
-          </div>
-          <Button size="lg" block onClick={() => setStep("region")}>
-            Mulai
-          </Button>
-        </>
-      ) : null}
-
       {step === "region" ? (
         <>
           <div className="flex flex-col gap-2">
             <h1 className="text-page-title font-bold">Wilayahmu</h1>
             <p className="text-text-muted">
-              Jadwal Subuh mengikuti wilayah. Lokasi hanya dipakai sekali untuk mencari kota terdekat di perangkatmu.
-              Titik GPS tidak dikirim dan tidak disimpan.
+              Satu langkah lagi. Jadwal Subuh mengikuti wilayah. Lokasi hanya dipakai sekali untuk mencari kota terdekat
+              di perangkatmu. Titik GPS tidak dikirim dan tidak disimpan.
             </p>
           </div>
 
@@ -267,9 +255,6 @@ export function OnboardingFlow() {
                 <Button size="lg" block onClick={() => saveLocation()} loading={busy} disabled={!canContinue}>
                   Lanjut
                 </Button>
-                <Button variant="ghost" onClick={() => setStep("welcome")}>
-                  Kembali
-                </Button>
               </div>
             </>
           )}
@@ -302,7 +287,8 @@ export function OnboardingFlow() {
           ) : (
             <div role="alert" className="flex flex-col gap-3 rounded-[var(--radius-control)] bg-warning-soft p-3">
               <p data-testid="prayer-pending">
-                Jadwal Subuh untuk kota ini sedang kami siapkan. Tunggu sebentar, halaman ini akan mencoba lagi.
+                Jadwal Subuh untuk kota ini sedang kami siapkan. Kamu bisa langsung mulai: jadwal muncul di beranda
+                begitu siap. Bisa juga isi jam Subuh sendiri nanti di Pengaturan.
               </p>
               <Button variant="secondary" onClick={() => void retryPrayer()} loading={checking}>
                 Coba lagi
@@ -315,7 +301,7 @@ export function OnboardingFlow() {
             </p>
           ) : null}
           <div className="flex flex-col gap-2">
-            <Button size="lg" block onClick={finish} loading={busy} disabled={!prayer.available}>
+            <Button size="lg" block onClick={finish} loading={busy}>
               Mulai perjalanan
             </Button>
             <Button

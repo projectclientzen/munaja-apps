@@ -15,7 +15,7 @@ import { CalendarCard } from "./calendar-card";
 import { ExcuseSheet } from "./excuse-sheet";
 import { LevelCard } from "./level-card";
 import { ScheduleCard } from "./schedule-card";
-import { SetupCards } from "./setup-cards";
+import { PasswordReminder, SetupCards } from "./setup-cards";
 import { SummaryCard } from "./summary-card";
 
 /** Header shortcuts: notifications and settings. Profile is in PageHeader; reports is in the bottom nav (M4). */
@@ -42,7 +42,15 @@ function isNewAccount(d: Dashboard) {
   return d.calendar_days.every((x) => x.status === "upcoming" || !x.has_progress) && d.completion_rate === null;
 }
 
-function Content({ d, wake }: { d: Dashboard; wake: Awaited<ReturnType<typeof loadWake>> }) {
+function Content({
+  d,
+  wake,
+  needsPassword,
+}: {
+  d: Dashboard;
+  wake: Awaited<ReturnType<typeof loadWake>>;
+  needsPassword: boolean;
+}) {
   const session = d.current_session;
   const cta = session ? ctaFor(session) : { label: "Mulai ibadah malam ini", href: "/worship/session" };
   const excused = session?.status === "excused";
@@ -51,6 +59,7 @@ function Content({ d, wake }: { d: Dashboard; wake: Awaited<ReturnType<typeof lo
 
   return (
     <div className="flex flex-col gap-6">
+      {needsPassword ? <PasswordReminder /> : null}
       {excused ? (
         <p role="status" className="flex items-start gap-3 rounded-[var(--radius-card)] bg-info-soft p-4">
           <CalendarOff aria-hidden className="mt-0.5 size-5 shrink-0" />
@@ -127,6 +136,11 @@ export function DashboardView() {
   const { data, error, loading, reload } = useLoad(async (l) => ({
     dashboard: await l.report.getDashboard(),
     wake: await loadWake(l),
+    // A failed read only hides the reminder; it never blocks the dashboard.
+    needsPassword: await l.access.getAccess().then(
+      (a) => !a.has_password,
+      () => false,
+    ),
   }));
   return (
     <>
@@ -149,7 +163,7 @@ export function DashboardView() {
         }
       />
       <LoadGate data={data} error={error} loading={loading} onRetry={reload}>
-        {(v) => <Content d={v.dashboard} wake={v.wake} />}
+        {(v) => <Content d={v.dashboard} wake={v.wake} needsPassword={v.needsPassword} />}
       </LoadGate>
     </>
   );

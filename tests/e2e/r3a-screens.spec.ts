@@ -31,7 +31,6 @@ test.describe("@t1screens", () => {
         await shot("activate");
         await a.goto("/login");
         await fillLogin(a, "demo@ngajigaes.test", DEMO_PASSWORD);
-        await a.getByRole("button", { name: "Mulai", exact: true }).click();
         await a.getByRole("radio", { name: /Jakarta/ }).check();
         await shot("onboarding-region");
         await a.getByRole("button", { name: "Lanjut" }).click();

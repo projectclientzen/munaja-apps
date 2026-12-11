@@ -45,7 +45,8 @@ export interface DemoOrder {
 /** DEMO account. The hash is SHA-256 for the demo only: it never protects anything real. */
 export interface DemoAccount {
   userId: string;
-  passwordHash: string;
+  /** null = activated with email + phone and no password made yet (DECISIONS ACT-NP). */
+  passwordHash: string | null;
 }
 
 /** What the mock auth "server" remembers. Not per user: it exists before anyone is signed in. */
@@ -235,14 +236,21 @@ export class MockAuth implements AuthRepository {
     return this.signIn(st, acct.userId, email, deviceLabel, now);
   }
 
-  /** Demo of activation: email + phone of a paid demo order, then a new password, in one request. */
+  /**
+   * Demo of activation: email + phone of a paid demo order. No password needed (DECISIONS ACT-NP); the same proof
+   * signs in again while the account has no password yet.
+   */
   async activate(input: {
     email: string;
     phone: string;
-    password: string;
+    password?: string;
     deviceLabel?: string;
   }): Promise<SignInResult> {
-    const req = activateRequestSchema.safeParse({ email: input.email, phone: input.phone, password: input.password });
+    const req = activateRequestSchema.safeParse({
+      email: input.email,
+      phone: input.phone,
+      ...(input.password ? { password: input.password } : {}),
+    });
     if (!req.success || !isPlausibleEmail(req.data.email)) {
       throw new ApiError("VALIDATION_ERROR", "Data yang dikirim belum sesuai.");
     }
@@ -254,17 +262,25 @@ export class MockAuth implements AuthRepository {
     if (this.throttled(st, keys, PROVISIONAL_AUTH.limits.activateFailsPerEmail, now)) {
       throw new ApiError("RATE_LIMITED", TOO_MANY, { retry_after_seconds: 900 });
     }
-    const problem = checkPassword(req.data.password, { email, phone: req.data.phone });
-    if (problem) throw new ApiError("WEAK_PASSWORD", PASSWORD_PROBLEM_MESSAGE[problem], { reason: problem });
+    const password = req.data.password ?? null;
+    if (password !== null) {
+      const problem = checkPassword(password, { email, phone: req.data.phone });
+      if (problem) throw new ApiError("WEAK_PASSWORD", PASSWORD_PROBLEM_MESSAGE[problem], { reason: problem });
+    }
     const order = st.orders[email];
+    const proven = Boolean(order && phone && order.phone === phone);
+    const existing = st.accounts[email];
+    if (proven && existing && existing.passwordHash === null && password === null) {
+      return this.signIn(st, existing.userId, email, input.deviceLabel ?? "Perangkat baru", now);
+    }
     const paid = st.entitlements[email] === "active";
-    if (!order || !phone || order.phone !== phone || !paid || st.accounts[email]) {
+    if (!proven || !paid || existing) {
       this.recordFails(st, keys, now);
       await this.save();
       throw new ApiError("ACTIVATION_FAILED", ACTIVATION_FAILED);
     }
     const userId = userIdFor(email);
-    st.accounts[email] = { userId, passwordHash: await demoHash(req.data.password) };
+    st.accounts[email] = { userId, passwordHash: password === null ? null : await demoHash(password) };
     return this.signIn(st, userId, email, input.deviceLabel ?? "Perangkat baru", now);
   }
 
@@ -310,7 +326,7 @@ export class MockAuth implements AuthRepository {
     return this.signIn(st, acct.userId, t.email, deviceLabel, now);
   }
 
-  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  async changePassword(currentPassword: string | null, newPassword: string): Promise<void> {
     const { st, ses } = await this.requireSession();
     const now = this.nowMs();
     const key = [`chpw:${ses.userId}`];
@@ -318,7 +334,8 @@ export class MockAuth implements AuthRepository {
       throw new ApiError("RATE_LIMITED", TOO_MANY, { retry_after_seconds: 900 });
     }
     const acct = st.accounts[ses.email];
-    if (!acct || acct.passwordHash !== (await demoHash(currentPassword))) {
+    const first = acct?.passwordHash === null;
+    if (!acct || (!first && acct.passwordHash !== (await demoHash(currentPassword ?? "")))) {
       this.recordFails(st, key, now);
       await this.save();
       throw new ApiError("INVALID_CREDENTIALS", "Password lama belum benar.");
@@ -326,7 +343,9 @@ export class MockAuth implements AuthRepository {
     const problem = checkPassword(newPassword, { email: ses.email });
     if (problem) throw new ApiError("WEAK_PASSWORD", PASSWORD_PROBLEM_MESSAGE[problem], { reason: problem });
     acct.passwordHash = await demoHash(newPassword);
-    for (const d of st.devices[ses.userId] ?? []) if (d.id !== ses.deviceId && d.revokedAt === null) d.revokedAt = now;
+    if (!first) {
+      for (const d of st.devices[ses.userId] ?? []) if (d.id !== ses.deviceId && d.revokedAt === null) d.revokedAt = now;
+    }
     await this.save();
   }
 
@@ -398,6 +417,7 @@ export class MockAuth implements AuthRepository {
       entitlement_type: status === "active" ? "lifetime" : null,
       expires_at: null,
       onboarding_completed: status === "active" ? ((await this.o.onboardingCompleted?.(userId)) ?? false) : false,
+      has_password: st.accounts[email]?.passwordHash !== null,
     };
   }
 

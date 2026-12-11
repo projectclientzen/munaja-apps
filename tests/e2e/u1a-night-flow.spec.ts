@@ -94,9 +94,7 @@ test("onboarding: the step bar fills as the flow moves on", async ({ browser }) 
   const { signIn } = await import("./r3a-helpers");
   await signIn(page);
   await expect(page).toHaveURL(/\/onboarding$/);
-  await expect(page.getByTestId("onboarding-step")).toHaveText("Langkah 1 dari 3");
-  await page.getByRole("button", { name: "Mulai", exact: true }).click();
-  await expect(page.getByTestId("onboarding-step")).toHaveText("Langkah 2 dari 3");
+  await expect(page.getByTestId("onboarding-step")).toHaveText("Langkah 1 dari 2");
   const radio = page.getByRole("radio", { name: /Jakarta/ });
   await radio.check();
   const row = radio.locator("xpath=ancestor::label");

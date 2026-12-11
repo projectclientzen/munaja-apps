@@ -42,10 +42,9 @@ export async function makeResetLink(page: Page, email: string): Promise<string> 
   return href;
 }
 
-/** Minimum onboarding: welcome, region, confirm. */
+/** Minimum onboarding: region, confirm. */
 export async function finishOnboarding(page: Page) {
   await expect(page).toHaveURL(/\/onboarding$/);
-  await page.getByRole("button", { name: "Mulai", exact: true }).click();
   await page.getByRole("radio", { name: /Jakarta/ }).check();
   await page.getByRole("button", { name: "Lanjut" }).click();
   await page.getByRole("button", { name: "Mulai perjalanan" }).click();

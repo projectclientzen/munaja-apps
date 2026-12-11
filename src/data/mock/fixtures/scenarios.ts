@@ -50,6 +50,7 @@ function base(now: Date): MockState {
       entitlement_type: "lifetime",
       expires_at: null,
       onboarding_completed: true,
+      has_password: true,
     },
     programStartDate: activeKey,
     timezone: DEMO_TZ,
@@ -135,6 +136,7 @@ export function buildScenario(name: ScenarioName, now: Date, userId: string): Mo
         entitlement_type: null,
         expires_at: null,
         onboarding_completed: false,
+        has_password: true,
       };
       break;
     case "no_active_access":
@@ -145,6 +147,7 @@ export function buildScenario(name: ScenarioName, now: Date, userId: string): Mo
         entitlement_type: null,
         expires_at: null,
         onboarding_completed: false,
+        has_password: true,
       };
       break;
     case "onboarding_pending":

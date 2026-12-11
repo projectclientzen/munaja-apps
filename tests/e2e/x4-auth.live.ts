@@ -77,12 +77,7 @@ test("live: the activation screen creates the account and lands on onboarding", 
   await expect(page.getByText("Data demo")).toHaveCount(0);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Nomor HP").fill(livePhone(email).split("-").join(" "));
-  await page.getByRole("button", { name: "Lanjut" }).click();
-  await page.getByLabel("Password baru", { exact: true }).fill(LIVE_PASSWORD);
-  await page.getByLabel("Ulangi password", { exact: true }).fill(LIVE_PASSWORD);
-  await page.getByRole("button", { name: "Aktifkan akun" }).click();
-  await expect(page.getByTestId("activated-email")).toHaveText(email);
-  await page.getByRole("button", { name: "Lanjut ke aplikasi" }).click();
+  await page.getByRole("button", { name: "Aktifkan dan masuk" }).click();
   await expect(page).toHaveURL(/\/onboarding$/);
 });
 

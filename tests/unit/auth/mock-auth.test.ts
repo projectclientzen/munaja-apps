@@ -359,3 +359,17 @@ describe("auth persistence in IndexedDB", () => {
     expect((await a.login(DEMO_EMAILS.active, DEMO_PASSWORD)).status).toBe("ok");
   });
 });
+
+describe("mock auth: activation without a password (DECISIONS ACT-NP)", () => {
+  it("signs in with email + phone, again while no password exists, and not after one is made", async () => {
+    const a = make();
+    const r = await a.activate({ email: DEMO_EMAILS.newBuyer, phone: DEMO_PHONES.newBuyer });
+    expect(r).toMatchObject({ status: "ok", access: { has_password: false } });
+    expect(await a.activate({ email: DEMO_EMAILS.newBuyer, phone: DEMO_PHONES.newBuyer })).toMatchObject({ status: "ok" });
+    expect((await err(a.activate({ email: DEMO_EMAILS.newBuyer, phone: "0812-9999-9999" }))).code).toBe("ACTIVATION_FAILED");
+    await a.changePassword(null, NEW_PW);
+    expect((await signIn(a, DEMO_EMAILS.newBuyer, NEW_PW)).access).toMatchObject({ has_password: true });
+    expect((await err(a.activate({ email: DEMO_EMAILS.newBuyer, phone: DEMO_PHONES.newBuyer }))).code).toBe("ACTIVATION_FAILED");
+    expect((await err(a.changePassword(null, "sandi-pengganti-panjang"))).code).toBe("INVALID_CREDENTIALS");
+  });
+});

@@ -244,7 +244,7 @@ export function createHttpAuthRepository(opts: HttpOptions = {}): AuthRepository
       }),
     changePassword: async (currentPassword, newPassword) => {
       await http.call("POST", "/me/password", {
-        body: { current_password: currentPassword, new_password: newPassword },
+        body: currentPassword === null ? { new_password: newPassword } : { current_password: currentPassword, new_password: newPassword },
         schema: okResponseSchema,
       });
     },

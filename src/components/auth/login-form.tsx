@@ -96,7 +96,7 @@ export function LoginForm() {
       </Button>
       <div className="flex flex-col">
         <AuthLink href="/forgot-password">Lupa password?</AuthLink>
-        <AuthLink href="/activate">Baru beli? Aktivasi akun</AuthLink>
+        <AuthLink href="/activate">Baru beli atau belum buat password? Masuk pakai email + nomor HP</AuthLink>
       </div>
     </form>
   );

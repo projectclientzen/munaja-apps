@@ -32,9 +32,14 @@ export async function collectExport(layer: DataLayer) {
   };
 }
 
-/** Change password. Needs the current one. Every other device is signed out. */
+/**
+ * Change password. Needs the current one, and every other device is signed out. An account activated with email +
+ * phone has no password yet (DECISIONS ACT-NP): it makes its first one here, without an old one, and stays signed in.
+ */
 function ChangePasswordCard() {
   const { auth, session } = useAuth();
+  const { layer } = useData();
+  const [hasPassword, setHasPassword] = React.useState<boolean | null>(null);
   const [current, setCurrent] = React.useState("");
   const [next, setNext] = React.useState("");
   const [confirm, setConfirm] = React.useState("");
@@ -43,17 +48,44 @@ function ChangePasswordCard() {
   const problem = next === "" ? null : checkPassword(next, { email: session?.user?.email });
   const mismatch = confirm !== "" && confirm !== next;
 
+  React.useEffect(() => {
+    if (!layer) return;
+    let alive = true;
+    layer.access.getAccess().then(
+      (a) => alive && setHasPassword(a.has_password),
+      () => alive && setHasPassword(true),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [layer]);
+
+  const first = hasPassword === false;
+
+  // The card appears after the access read, so the browser's own jump to #password has already happened.
+  React.useEffect(() => {
+    if (hasPassword !== null && window.location.hash === "#password") {
+      document.getElementById("password")?.scrollIntoView({ block: "start" });
+    }
+  }, [hasPassword]);
+
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!auth || busy || problem || mismatch) return;
     setBusy(true);
     setMsg(null);
     try {
-      await auth.changePassword(current, next);
+      await auth.changePassword(first ? null : current, next);
       setCurrent("");
       setNext("");
       setConfirm("");
-      setMsg({ ok: true, text: "Password diganti. Perangkat lain sudah keluar." });
+      setHasPassword(true);
+      setMsg({
+        ok: true,
+        text: first
+          ? "Password dibuat. Lain kali masuk dengan email dan password ini."
+          : "Password diganti. Perangkat lain sudah keluar.",
+      });
     } catch (err) {
       setMsg({ ok: false, text: authErrorText(err) });
     } finally {
@@ -61,18 +93,33 @@ function ChangePasswordCard() {
     }
   }
 
+  if (hasPassword === null) return null;
+
   return (
-    <Card className="flex flex-col gap-3">
-      <CardTitle>Ganti password</CardTitle>
+    <Card id="password" className="flex flex-col gap-3 scroll-mt-20">
+      <CardTitle>{first ? "Buat password" : "Ganti password"}</CardTitle>
+      {first ? (
+        <p className="text-text-muted">
+          Akunmu belum punya password. Buat sekarang supaya bisa masuk lagi kapan pun, juga dari perangkat lain.
+        </p>
+      ) : null}
       <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
-        <PasswordField id="cp-current" label="Password sekarang" value={current} onChange={setCurrent} autoComplete="current-password" />
+        {first ? null : (
+          <PasswordField
+            id="cp-current"
+            label="Password sekarang"
+            value={current}
+            onChange={setCurrent}
+            autoComplete="current-password"
+          />
+        )}
         <PasswordField
           id="cp-new"
           label="Password baru"
           value={next}
           onChange={setNext}
           autoComplete="new-password"
-          hint="Minimal 10 karakter. Perangkat lain akan keluar."
+          hint={first ? "Minimal 10 karakter." : "Minimal 10 karakter. Perangkat lain akan keluar."}
           error={problem ? PASSWORD_PROBLEM_MESSAGE[problem] : null}
         />
         <PasswordField
@@ -90,12 +137,14 @@ function ChangePasswordCard() {
         ) : null}
         <Button
           type="submit"
-          variant="secondary"
+          variant={first ? "primary" : "secondary"}
           className="self-start"
           loading={busy}
-          disabled={!auth || current === "" || next === "" || confirm === "" || Boolean(problem) || mismatch}
+          disabled={
+            !auth || (!first && current === "") || next === "" || confirm === "" || Boolean(problem) || mismatch
+          }
         >
-          Ganti password
+          {first ? "Simpan password" : "Ganti password"}
         </Button>
       </form>
     </Card>

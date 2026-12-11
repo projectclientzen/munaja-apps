@@ -4,6 +4,7 @@ import {
   idbAuthStorage,
   memoryAuthStorage,
   type AuthOptions,
+  type AuthStorage,
   type EntitlementStatus,
 } from "./auth";
 import type { AuthScenarioName } from "./fixtures/auth";
@@ -33,17 +34,35 @@ export interface CreateMockOptions {
   /** Defaults to IndexedDB `tahajud-<userId>` in the browser and memory elsewhere. */
   storage?: EngineOptions["storage"];
   clock?: Clock;
+  /** Demo sign-in state, read for `has_password`. Defaults to the browser's demo auth store. */
+  authStorage?: AuthStorage | null;
 }
 
 const realClock: Clock = { now: () => new Date() };
 
+/** Demo only: whether the signed-in demo account has a password yet (DECISIONS ACT-NP). Null = unknown. */
+async function demoHasPassword(userId: string, storage: AuthStorage | null): Promise<boolean | null> {
+  if (!storage) return null;
+  const st = await storage.load().catch(() => null);
+  const acct = st ? Object.values(st.accounts).find((a) => a.userId === userId) : undefined;
+  return acct ? acct.passwordHash !== null : null;
+}
+
 export function createMockDataLayer(opts: CreateMockOptions): MockDataLayer {
   const storage = opts.storage ?? (typeof indexedDB === "undefined" ? memoryStorage() : idbStorage(opts.userId));
   const e = new MockEngine({ userId: opts.userId, scenario: opts.scenario, storage, clock: opts.clock ?? realClock });
+  const authStorage =
+    opts.authStorage !== undefined ? opts.authStorage : typeof indexedDB === "undefined" ? null : idbAuthStorage();
   return {
     mode: "mock",
     engine: e,
-    access: { getAccess: () => e.getAccess() },
+    access: {
+      getAccess: async () => {
+        const a = await e.getAccess();
+        const has = await demoHasPassword(opts.userId, authStorage);
+        return has === null ? a : { ...a, has_password: has };
+      },
+    },
     session: {
       getActiveSession: () => e.getActiveSession(),
       ensureActiveSession: () => e.ensureActiveSession(),

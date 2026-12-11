@@ -8,7 +8,6 @@ test.use({ storageState: { cookies: [], origins: [] } });
 async function toRegionStep(page: Page) {
   await signIn(page);
   await expect(page).toHaveURL(/\/onboarding$/);
-  await page.getByRole("button", { name: "Mulai", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Wilayahmu" })).toBeVisible();
 }
 
@@ -46,7 +45,7 @@ test("izin diberikan di dekat Makassar: konfirmasi kota, wilayah dan zona waktu 
   await page.getByRole("button", { name: "Pakai lokasi otomatis" }).click();
   await expect(page.getByTestId("auto-place")).toHaveText("Lokasimu: Contoh: Makassar (WITA). Benar?");
   await page.getByRole("button", { name: "Benar, lanjut" }).click();
-  await expect(page.getByTestId("onboarding-step")).toHaveText("Langkah 3 dari 3");
+  await expect(page.getByTestId("onboarding-step")).toHaveText("Langkah 2 dari 2");
   await expect(page.getByTestId("confirm-fajr")).toContainText("WITA");
   await page.getByRole("button", { name: "Mulai perjalanan" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);

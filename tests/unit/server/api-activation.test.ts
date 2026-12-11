@@ -442,6 +442,58 @@ describe("activation, reset and admin links", () => {
     });
   });
 
+  describe("ACT-NP: activation without a password, first password inside the app", () => {
+    const actNoPw = (b: ReturnType<ApiEnv["browser"]>, email: string, phone = TEST_PHONE) =>
+      b.json("/auth/activate", "POST", { email, phone, device_label: "HP baru" });
+
+    it("signs in straight away with email + phone; access says there is no password", async () => {
+      await env.grantOrder("np1@ngajigaes.test");
+      const b = env.browser();
+      const res = await actNoPw(b, "np1@ngajigaes.test");
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ status: "ok", access: { access_status: "active", has_password: false } });
+      expect(await b.data().access.getAccess()).toMatchObject({ has_password: false });
+      // There is no password to log in with yet.
+      expect(await code(env.browser().auth().login("np1@ngajigaes.test", NEW_PW))).toBe("INVALID_CREDENTIALS");
+    });
+
+    it("the same email + phone signs in again on another browser while there is no password", async () => {
+      await env.grantOrder("np2@ngajigaes.test");
+      const first = await (await actNoPw(env.browser(), "np2@ngajigaes.test")).json();
+      const again = await actNoPw(env.browser(), "np2@ngajigaes.test");
+      expect(again.status).toBe(200);
+      expect(await again.json()).toMatchObject({ status: "ok", user: { id: first.user.id } });
+      expect(await code(env.browser().auth().activate({ email: "np2@ngajigaes.test", phone: "081299999999" }))).toBe(
+        "ACTIVATION_FAILED",
+      );
+    });
+
+    it("the first password needs no old one and keeps the other devices; then email + phone stops working", async () => {
+      await env.grantOrder("np3@ngajigaes.test");
+      const a = env.browser();
+      await actNoPw(a, "np3@ngajigaes.test");
+      const other = env.browser();
+      await actNoPw(other, "np3@ngajigaes.test");
+      expect(await code(a.auth().changePassword(null, "pendek"))).toBe("WEAK_PASSWORD");
+      await a.auth().changePassword(null, NEW_PW);
+      expect(await a.data().access.getAccess()).toMatchObject({ has_password: true });
+      expect((await other.auth().getSession()).authenticated).toBe(true);
+      expect((await env.browser().auth().login("np3@ngajigaes.test", NEW_PW)).status).toBe("ok");
+      expect(await code(env.browser().auth().activate({ email: "np3@ngajigaes.test", phone: TEST_PHONE }))).toBe(
+        "ACTIVATION_FAILED",
+      );
+      // From now on a change needs the password just made.
+      expect(await code(a.auth().changePassword(null, "sandi-pengganti-panjang"))).toBe("INVALID_CREDENTIALS");
+      expect(await env.db.exec("select 1 from public.auth_events where kind = 'password_set'")).toHaveLength(1);
+    });
+
+    it("a wrong email + phone pair gets the same generic answer as before", async () => {
+      const r = await actNoPw(env.browser(), "nobody-np@ngajigaes.test");
+      expect(r.status).toBe(400);
+      expect(await r.json()).toMatchObject({ error: { code: "ACTIVATION_FAILED" } });
+    });
+  });
+
   describe("AUTH-12 / ACT-05: nothing secret is stored or logged", () => {
     it("after a full journey no table holds a password, a token or a phone number", async () => {
       await env.setNow(T0);

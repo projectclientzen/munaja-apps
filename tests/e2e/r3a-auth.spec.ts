@@ -80,40 +80,33 @@ test("AUTH-07: sign in finishes inside the app with a typed password, no other p
 test("login offers forgot password and activation, and the old code screen is gone", async ({ page }) => {
   await page.goto("/login");
   await expect(page.getByRole("link", { name: "Lupa password?" })).toHaveAttribute("href", "/forgot-password");
-  await expect(page.getByRole("link", { name: "Baru beli? Aktivasi akun" })).toHaveAttribute("href", "/activate");
+  await expect(page.getByRole("link", { name: "Baru beli atau belum buat password? Masuk pakai email + nomor HP" })).toHaveAttribute("href", "/activate");
   await expect(page.getByText(/kode/i)).toHaveCount(0);
   await page.goto("/auth/verify");
   await expect(page).toHaveURL(/\/login$/);
 });
 
 test.describe("ACT: activation with email and phone of a paid order (DEMO order)", () => {
-  async function fillIdentity(page: Page, email: string, phone: string) {
+  async function activateWith(page: Page, email: string, phone: string) {
     await page.goto("/activate");
     await page.getByLabel("Email").fill(email);
     await page.getByLabel("Nomor HP").fill(phone);
-    await page.getByRole("button", { name: "Lanjut" }).click();
+    await page.getByRole("button", { name: "Aktifkan dan masuk" }).click();
   }
 
-  test("ACT-01: email + phone, then a password, creates the account and signs in", async ({ page }) => {
-    await fillIdentity(page, NEW_BUYER_EMAIL, NEW_BUYER_PHONE);
-    await expect(page.getByRole("heading", { name: "Buat password", level: 1 })).toBeFocused();
-    await page.getByLabel("Password baru", { exact: true }).fill(NEW_PASSWORD);
-    await page.getByLabel("Ulangi password", { exact: true }).fill(NEW_PASSWORD);
-    await page.getByRole("button", { name: "Aktifkan akun" }).click();
-    await expect(page.getByTestId("activated-email")).toHaveText(NEW_BUYER_EMAIL);
-    await expect(page.getByRole("heading", { name: "Akun aktif", level: 1 })).toBeVisible();
-    await page.getByRole("button", { name: "Lanjut ke aplikasi" }).click();
-    await expect(page).toHaveURL(/\/onboarding$/);
-  });
-
-  test("ACT-01: the phone can be written as +62 and the new password works on the next login", async ({ page }) => {
-    await fillIdentity(page, NEW_BUYER_EMAIL, "+62 812-0000-0002");
-    await page.getByLabel("Password baru", { exact: true }).fill(NEW_PASSWORD);
-    await page.getByLabel("Ulangi password", { exact: true }).fill(NEW_PASSWORD);
-    await page.getByRole("button", { name: "Aktifkan akun" }).click();
-    await page.getByRole("button", { name: "Lanjut ke aplikasi" }).click();
+  test("ACT-NP: email + phone alone signs in; the dashboard asks for a password until one exists", async ({ page }) => {
+    await activateWith(page, NEW_BUYER_EMAIL, "+62 812-0000-0002");
     await finishOnboarding(page);
-    // sign out, then the password that was just chosen opens the account again
+    const reminder = page.getByTestId("password-reminder");
+    await expect(reminder).toBeVisible();
+    await reminder.getByRole("link", { name: "Buat password" }).click();
+    await expect(page).toHaveURL(/\/settings\/account#password$/);
+    await expect(page.getByLabel("Password sekarang")).toHaveCount(0);
+    await page.getByLabel("Password baru", { exact: true }).fill(NEW_PASSWORD);
+    await page.getByLabel("Ulangi password baru", { exact: true }).fill(NEW_PASSWORD);
+    await page.getByRole("button", { name: "Simpan password" }).click();
+    await expect(page.getByText("Password dibuat.")).toBeVisible();
+    // sign out, then the password that was just made opens the account again
     await page.getByRole("button", { name: "Keluar" }).filter({ visible: true }).first().click();
     await page
       .getByRole("dialog", { name: "Keluar dari perangkat ini?" })
@@ -121,11 +114,10 @@ test.describe("ACT: activation with email and phone of a paid order (DEMO order)
       .click();
     await expect(page).toHaveURL(/\/login$/);
     await fillLogin(page, NEW_BUYER_EMAIL, NEW_PASSWORD);
-    // Local demo data is cleared at sign-out, so the demo account walks through onboarding again.
     await expect(page).toHaveURL(/\/(onboarding|dashboard)$/);
   });
 
-  test("ACT-02: a wrong phone, an unknown email and an account that already exists give the same message", async ({
+  test("ACT-02: a wrong phone, an unknown email and an account with a password give the same message", async ({
     page,
   }) => {
     const seen: string[] = [];
@@ -134,50 +126,30 @@ test.describe("ACT: activation with email and phone of a paid order (DEMO order)
       ["tidak.ada@contoh.test", NEW_BUYER_PHONE],
       [DEMO_EMAIL, DEMO_PHONE],
     ] as const) {
-      await fillIdentity(page, email, phone);
-      await page.getByLabel("Password baru", { exact: true }).fill(NEW_PASSWORD);
-      await page.getByLabel("Ulangi password", { exact: true }).fill(NEW_PASSWORD);
-      await page.getByRole("button", { name: "Aktifkan akun" }).click();
+      await activateWith(page, email, phone);
       const alert = page.getByRole("alert").filter({ hasText: "Data tidak cocok" });
       await expect(alert).toBeVisible();
       seen.push((await alert.innerText()).trim());
-      await expect(page.getByRole("link", { name: "Lupa password?" })).toBeVisible();
+      await expect(alert.getByRole("link", { name: "Masuk", exact: true })).toBeVisible();
+      await expect(alert.getByRole("link", { name: "Lupa password" })).toBeVisible();
     }
     expect(new Set(seen).size).toBe(1);
     expect(seen[0]).toContain("Data tidak cocok atau akun sudah aktif");
+    expect(seen[0]).not.toContain("Tunggu beberapa menit");
   });
 
-  test("a weak password is explained before anything is sent", async ({ page }) => {
-    await fillIdentity(page, NEW_BUYER_EMAIL, NEW_BUYER_PHONE);
-    await page.getByLabel("Password baru", { exact: true }).fill("pendek");
-    await expect(page.getByText("Password minimal 10 karakter.")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Aktifkan akun" })).toBeDisabled();
-    await page.getByLabel("Password baru", { exact: true }).fill("password123");
-    await expect(page.getByText(/terlalu umum/)).toBeVisible();
-    await page.getByLabel("Password baru", { exact: true }).fill(NEW_PASSWORD);
-    await page.getByLabel("Ulangi password", { exact: true }).fill(`${NEW_PASSWORD}x`);
-    await expect(page.getByText("Password belum sama.")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Aktifkan akun" })).toBeDisabled();
-  });
-
-  test("a phone that is not a phone is caught on the first step", async ({ page }) => {
-    await fillIdentity(page, NEW_BUYER_EMAIL, "bukan nomor");
+  test("a phone that is not a phone is caught before anything is sent", async ({ page }) => {
+    await activateWith(page, NEW_BUYER_EMAIL, "bukan nomor");
     await expect(page.locator("main").getByRole("alert")).toContainText("Nomor HP belum benar");
     await expect(page.getByRole("heading", { name: "Aktivasi akun", level: 1 })).toBeVisible();
   });
 
   test("ACT-04: after 5 wrong tries the screen says to wait, without saying why", async ({ page }) => {
     for (let i = 0; i < 5; i++) {
-      await fillIdentity(page, NEW_BUYER_EMAIL, `0812-9999-000${i}`);
-      await page.getByLabel("Password baru", { exact: true }).fill(NEW_PASSWORD);
-      await page.getByLabel("Ulangi password", { exact: true }).fill(NEW_PASSWORD);
-      await page.getByRole("button", { name: "Aktifkan akun" }).click();
+      await activateWith(page, NEW_BUYER_EMAIL, `0812-9999-000${i}`);
       await expect(page.getByRole("alert").filter({ hasText: "Data tidak cocok" })).toBeVisible();
     }
-    await fillIdentity(page, NEW_BUYER_EMAIL, NEW_BUYER_PHONE);
-    await page.getByLabel("Password baru", { exact: true }).fill(NEW_PASSWORD);
-    await page.getByLabel("Ulangi password", { exact: true }).fill(NEW_PASSWORD);
-    await page.getByRole("button", { name: "Aktifkan akun" }).click();
+    await activateWith(page, NEW_BUYER_EMAIL, NEW_BUYER_PHONE);
     const alert = page.getByRole("alert").filter({ hasText: "Terlalu sering mencoba" });
     await expect(alert).toBeVisible();
     await expect(alert).not.toContainText(/email|nomor|HP/i);
@@ -263,23 +235,20 @@ test("the payment success page grants nothing and sends the buyer to activation"
   await expect(page).toHaveURL(/\/login$/);
 });
 
-test("onboarding takes at most 3 screens from first sign-in to the dashboard", async ({ page }) => {
+test("onboarding takes 2 screens from first sign-in to the dashboard", async ({ page }) => {
   await signIn(page);
   const steps: string[] = [];
   const step = page.getByTestId("onboarding-step");
-  await expect(step).toHaveText("Langkah 1 dari 3");
-  steps.push((await step.textContent())!);
-  await page.getByRole("button", { name: "Mulai", exact: true }).click();
-  await expect(step).toHaveText("Langkah 2 dari 3");
+  await expect(step).toHaveText("Langkah 1 dari 2");
   steps.push((await step.textContent())!);
   await page.getByRole("radio", { name: /Jakarta/ }).check();
   await page.getByRole("button", { name: "Lanjut" }).click();
-  await expect(step).toHaveText("Langkah 3 dari 3");
+  await expect(step).toHaveText("Langkah 2 dari 2");
   steps.push((await step.textContent())!);
   await expect(page.getByTestId("confirm-fajr")).toContainText("WIB");
   await page.getByRole("button", { name: "Mulai perjalanan" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
-  expect(steps).toHaveLength(3);
+  expect(steps).toHaveLength(2);
   await expect(page.getByText("Subuh berikutnya")).toBeVisible();
 });
 
@@ -320,12 +289,10 @@ test("axe: login, activation, forgot password, reset and payment screens (no ser
   await expect(page.getByLabel("Nomor HP")).toBeVisible();
   found.push(...(await serious(page, "/activate identity")));
   await page.getByLabel("Email").fill(NEW_BUYER_EMAIL);
-  await page.getByLabel("Nomor HP").fill(NEW_BUYER_PHONE);
-  await page.getByRole("button", { name: "Lanjut" }).click();
-  await expect(page.getByLabel("Password baru", { exact: true })).toBeVisible();
-  found.push(...(await serious(page, "/activate password")));
-  await page.getByLabel("Password baru", { exact: true }).fill("pendek");
-  found.push(...(await serious(page, "/activate password error")));
+  await page.getByLabel("Nomor HP").fill("0812-9999-9999");
+  await page.getByRole("button", { name: "Aktifkan dan masuk" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Data tidak cocok" })).toBeVisible();
+  found.push(...(await serious(page, "/activate error")));
   await page.goto("/forgot-password");
   await expect(page.getByLabel("Nomor HP")).toBeVisible();
   found.push(...(await serious(page, "/forgot-password")));
@@ -337,8 +304,6 @@ test("axe: login, activation, forgot password, reset and payment screens (no ser
   found.push(...(await serious(page, "/payment/success")));
   await signIn(page);
   await expect(page).toHaveURL(/\/onboarding$/);
-  found.push(...(await serious(page, "/onboarding welcome")));
-  await page.getByRole("button", { name: "Mulai", exact: true }).click();
   found.push(...(await serious(page, "/onboarding region")));
   await page.getByRole("radio", { name: /Jakarta/ }).check();
   await page.getByRole("button", { name: "Lanjut" }).click();
@@ -369,7 +334,6 @@ test("phone width: auth screens and onboarding do not overflow", async ({ page }
 });
 
 async function finishOnboardingAt320(page: Page) {
-  await page.getByRole("button", { name: "Mulai", exact: true }).click();
   await page.getByRole("radio", { name: /Jakarta/ }).check();
   await page.getByRole("button", { name: "Lanjut" }).click();
   await page.getByRole("button", { name: "Mulai perjalanan" }).click();

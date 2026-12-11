@@ -319,11 +319,11 @@ async function proveWithLimits(
   scope: "act" | "rst",
   input: { email: string; phone: string },
   caller: Caller,
-  password: string,
+  password: string | null,
 ): Promise<Proof> {
   if (!isPlausibleEmail(input.email)) throw new ApiError("VALIDATION_ERROR", "Format email belum benar.");
   const email = normalizeEmail(input.email);
-  assertPolicy(password, { email, phone: input.phone });
+  if (password !== null) assertPolicy(password, { email, phone: input.phone });
   const phoneHash = hashPhone(d.cfg.phoneKey, input.phone);
   const ip = await ipReserve(d, `${scope}fail`, caller, 3600, L.activateIpPerHour);
   const gateKeys: string[] = [];
@@ -360,12 +360,13 @@ const failProof = async (d: AuthDeps, p: Proof, matched: boolean | undefined): P
 
 /**
  * POST /auth/activate. Creates the account in one step: email and phone must match a paid order that the server
- * already verified with Scalev. The password is hashed before the database is asked, so a refusal costs the same
- * time as a success. One entitlement activates once.
+ * already verified with Scalev. One entitlement activates once. Without a password (DECISIONS ACT-NP) the account is
+ * made without one, and the same email + phone signs the buyer in again until a password exists. An account that
+ * has a password is refused here: it signs in with the password or resets it.
  */
 export async function activate(
   d: AuthDeps,
-  input: { email: string; phone: string; password: string; deviceLabel?: string },
+  input: { email: string; phone: string; password?: string | null; deviceLabel?: string },
   caller: Caller,
   opts: {
     /**
@@ -375,8 +376,9 @@ export async function activate(
     pullOrders?: (email: string, phoneHash: string) => Promise<string>;
   } = {},
 ): Promise<SignInOutcome> {
-  const proof = await proveWithLimits(d, "act", input, caller, input.password);
-  const passwordHash = await hashPassword(input.password, d.cfg.scrypt);
+  const password = input.password ? input.password : null;
+  const proof = await proveWithLimits(d, "act", input, caller, password);
+  const passwordHash = password === null ? null : await hashPassword(password, d.cfg.scrypt);
   const tryActivate = () =>
     d.db.asService((q) =>
       one<{ ok: boolean; user_id?: string; matched?: boolean }>(
@@ -447,11 +449,15 @@ export async function setPasswordWithToken(
   return startSignIn(d, res.user_id, email, input.deviceLabel, caller);
 }
 
-/** POST /me/password. Needs the current password. Every other device is signed out. */
+/**
+ * POST /me/password. Needs the current password. Every other device is signed out.
+ * An account that has no password yet (activated with email + phone) sets its first one without an old one and keeps
+ * its devices: the session already proved the order.
+ */
 export async function changePassword(
   d: AuthDeps,
   user: AuthedUser,
-  input: { currentPassword: string; newPassword: string },
+  input: { currentPassword?: string | null; newPassword: string },
   caller: Caller,
 ): Promise<void> {
   const failKey = keyOf(d, "chpwfail", "user", user.userId);
@@ -459,8 +465,23 @@ export async function changePassword(
   const cred = await d.db.asService((q) =>
     one<{ user_id: string; password_hash: string } | null>(q, "app_private.credential_for_login($1)", [user.email]),
   );
+  if (!cred) {
+    assertPolicy(input.newPassword, { email: user.email });
+    const firstHash = await hashPassword(input.newPassword, d.cfg.scrypt);
+    const set = await d.db.asService((q) =>
+      one<boolean>(q, "app_private.password_set_first($1::uuid, $2, $3, $4::timestamptz)", [
+        user.userId,
+        firstHash,
+        ipHashOf(d, caller),
+        d.now().toISOString(),
+      ]),
+    );
+    // Lost a race with another tab that set it first: that path needs the password it just made.
+    if (!set) throw new ApiError("INVALID_CREDENTIALS", "Password lama belum benar.");
+    return;
+  }
   const stored = cred?.user_id === user.userId ? cred.password_hash : await dummyHash(d.cfg.scrypt);
-  const ok = await verifyPassword(input.currentPassword, stored);
+  const ok = await verifyPassword(input.currentPassword ?? "", stored);
   if (!ok || cred?.user_id !== user.userId) {
     await recordFail(d, failKey, 900);
     throw new ApiError("INVALID_CREDENTIALS", "Password lama belum benar.");

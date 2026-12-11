@@ -64,6 +64,8 @@ export const accessSchema = z.object({
   entitlement_type: z.enum(["lifetime", "timed"]).nullable(),
   expires_at: isoInstant.nullable(),
   onboarding_completed: z.boolean(),
+  /** False for a buyer who activated with email + phone and has not made a password yet (DECISIONS ACT-NP). */
+  has_password: z.boolean().default(true),
 });
 export type Access = z.infer<typeof accessSchema>;
 
@@ -389,11 +391,15 @@ export const loginRequestSchema = z.object({
 });
 export type LoginRequest = z.infer<typeof loginRequestSchema>;
 
-/** POST /auth/activate. One step: email + phone of the paid order + the password the buyer chooses. */
+/**
+ * POST /auth/activate. Email + phone of the paid order. No password (DECISIONS ACT-NP): the buyer makes one later in
+ * the app. The same request signs a buyer in again while the account has no password yet. `password` stays accepted
+ * for older clients.
+ */
 export const activateRequestSchema = z.object({
   email: emailField,
   phone: z.string().trim().min(5).max(32),
-  password: passwordField,
+  password: passwordField.optional(),
   device_label: deviceLabelField,
 });
 export type ActivateRequest = z.infer<typeof activateRequestSchema>;
@@ -414,9 +420,9 @@ export const setPasswordRequestSchema = z.object({
 });
 export type SetPasswordRequest = z.infer<typeof setPasswordRequestSchema>;
 
-/** POST /me/password */
+/** POST /me/password. `current_password` is left out only for the first password of an account that has none. */
 export const changePasswordRequestSchema = z.object({
-  current_password: passwordField,
+  current_password: passwordField.optional(),
   new_password: passwordField,
 });
 export type ChangePasswordRequest = z.infer<typeof changePasswordRequestSchema>;
